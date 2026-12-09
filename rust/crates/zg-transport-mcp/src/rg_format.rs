@@ -34,7 +34,12 @@ pub(crate) fn files(reply: &FilesResult, limit: Option<usize>, null: bool) -> Ca
     }
 }
 
+#[cfg(test)]
 pub(crate) fn format(reply: &ContextResult) -> String {
+    render(reply, &super::rg_compat::Display::default())
+}
+
+pub(crate) fn render(reply: &ContextResult, display: &super::rg_compat::Display) -> String {
     let mut lines = Vec::new();
     let mut items: Vec<_> = reply.items.iter().collect();
     items.sort_by_key(|item| item.rank);
@@ -49,7 +54,35 @@ pub(crate) fn format(reply: &ContextResult) -> String {
             files.push(vec![item]);
         }
     }
-    if files.is_empty() {
+
+    for file in files {
+        let path = zg_cli::output_path(&file[0].relative_path)
+            .display()
+            .to_string();
+        if display.paths_only {
+            if display.keep(&path) {
+                lines.push(path);
+            }
+        } else if display.custom() {
+            for text in source(&file) {
+                let line = format!("{path}:{text}");
+                if display.keep(&line) {
+                    lines.push(line);
+                }
+            }
+        } else {
+            lines.push(path);
+            lines.extend(source(&file).into_iter().map(|text| format!("  {text}")));
+        }
+        if display.limit.is_some_and(|n| lines.len() > n) {
+            break;
+        }
+    }
+    let truncated = display.limit.is_some_and(|n| lines.len() > n);
+    if let Some(n) = display.limit {
+        lines.truncate(n);
+    }
+    if lines.is_empty() {
         lines.push(
             if reply.diagnostics.empty_reason == Some(EmptyReason::NoSearchableFiles) {
                 "No searchable files."
@@ -59,15 +92,7 @@ pub(crate) fn format(reply: &ContextResult) -> String {
             .to_owned(),
         );
     }
-    for file in files {
-        lines.push(
-            zg_cli::output_path(&file[0].relative_path)
-                .display()
-                .to_string(),
-        );
-        lines.extend(source(&file).into_iter().map(|text| format!("  {text}")));
-    }
-    if reply.coverage == ContextCoverage::RgTruncated {
+    if truncated || reply.coverage == ContextCoverage::RgTruncated {
         lines.push("\nMore matches were omitted by the explicit output bound. Remove or increase the trailing `head` bound to see them.".to_owned());
     }
     lines.extend(zg_cli::rg_warnings(reply).map(|warning| format!("Warning: {warning}")));
@@ -264,7 +289,10 @@ mod tests {
             if empty {
                 result.items.clear();
             }
-            let tool_result = crate::context_result_to_tool_result(&result);
+            let tool_result = crate::context_result_to_tool_result(
+                &result,
+                &crate::rg_compat::Display::default(),
+            );
             assert_ne!(tool_result.is_error, Some(true));
             let output = &tool_result.content[0]
                 .as_text()
@@ -312,7 +340,10 @@ mod tests {
                     })
                     .await
                     .expect("raw search succeeds");
-                let tool_result = crate::context_result_to_tool_result(&reply);
+                let tool_result = crate::context_result_to_tool_result(
+                    &reply,
+                    &crate::rg_compat::Display::default(),
+                );
                 assert_ne!(tool_result.is_error, Some(true));
                 let text = &tool_result.content[0]
                     .as_text()

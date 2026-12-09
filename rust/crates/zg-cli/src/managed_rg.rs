@@ -267,7 +267,9 @@ fn apply_switch(name: &str, request: &mut ContextOptions) -> Result<(), ManagedR
     Ok(())
 }
 
-pub(crate) fn takes_separate_value(argument: &str) -> bool {
+/// Does this argument consume the next token, even when that token looks like an option?
+#[must_use]
+pub fn takes_separate_value(argument: &str) -> bool {
     if argument.starts_with("--") {
         return takes_value(argument);
     }

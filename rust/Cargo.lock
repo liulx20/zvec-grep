@@ -5801,6 +5801,7 @@ dependencies = [
  "http",
  "ignore",
  "jsonschema",
+ "regex",
  "rmcp",
  "schemars",
  "serde",

@@ -78,6 +78,7 @@ pub use install::{
 };
 pub use managed_rg::{
     ManagedRgArgumentError, ParsedRgArgs, files_options, parse_managed_rg_args, parse_rg_args,
+    takes_separate_value,
 };
 pub use path_lookup::{write_path_lookup_result, write_path_lookup_with_terminals};
 pub use render::{

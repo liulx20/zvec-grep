@@ -12,6 +12,7 @@ async-trait.workspace = true
 chrono.workspace = true
 http.workspace = true
 ignore.workspace = true
+regex = "1"
 rmcp = { workspace = true, features = ["elicitation"] }
 schemars.workspace = true
 serde.workspace = true

@@ -5,6 +5,7 @@
 
 mod consent;
 mod request;
+mod rg_compat;
 mod rg_format;
 mod search_format;
 mod setup;
@@ -35,7 +36,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use zg_cli::{ParsedRgArgs, files_options, output_path, parse_rg_args};
+use zg_cli::{files_options, output_path, parse_rg_args};
 use zg_engine::{
     EngineError, ErrorReport, ErrorSite, ZvecGrep,
     api::{
@@ -666,7 +667,7 @@ impl ZvecGrepMcpServer {
             })
             .await
             {
-                Ok(reply) => context_result_to_tool_result(&reply),
+                Ok(reply) => context_result_to_tool_result(&reply, &parsed.display),
                 Err(error) => error_result(&error),
             },
         )
@@ -1948,11 +1949,18 @@ impl IndexInput {
     }
 }
 
+struct RgRequest {
+    request: ContextOptions,
+    files: bool,
+    null: bool,
+    display: rg_compat::Display,
+}
+
 impl RgInput {
-    fn into_request(self) -> Result<ParsedRgArgs, String> {
+    fn into_request(self) -> Result<RgRequest, String> {
         let root = absolute_root(&self.root)?;
         validate_text("command", &self.command, 1, MAX_QUERY_CHARS)?;
-        let (args, limit) = parse_rg_command(&self.command)?;
+        let (args, mut display) = rg_compat::parse(scan_rg_command(&self.command)?)?;
         let mut parsed = parse_rg_args(&args, true).map_err(|error| error.to_string())?;
         let request = &mut parsed.request;
         if request.follow {
@@ -1960,14 +1968,26 @@ impl RgInput {
                 "rg command option \"--follow\" (-L) is not supported by the MCP tool".to_owned(),
             );
         }
-        request.limit = limit;
+        if parsed.files && display.custom() {
+            return Err(
+                "rg --files cannot be combined with match formatting or filters".to_owned(),
+            );
+        }
+        if !display.custom() {
+            request.limit = display.limit.take();
+        }
         validate_scoped_paths(&root, &request.rg_paths, "search path")?;
         if !parsed.files {
             validate_scoped_paths(&root, &request.rg_options.pattern_files, "pattern file")?;
         }
         validate_scoped_paths(&root, &request.ignore_files, "ignore file")?;
         request.root = Some(root);
-        Ok(parsed)
+        Ok(RgRequest {
+            request: parsed.request,
+            files: parsed.files,
+            null: parsed.null,
+            display,
+        })
     }
 }
 
@@ -2005,33 +2025,6 @@ fn validate_scoped_paths(root: &Path, paths: &[PathBuf], kind: &str) -> Result<(
         }
     }
     Ok(())
-}
-
-fn parse_rg_command(command: &str) -> Result<(Vec<String>, Option<usize>), String> {
-    let mut tokens = scan_rg_command(command)?;
-    let mut limit = None;
-    if let Some(pipe) = tokens.iter().rposition(|token| token == "|") {
-        limit = Some(parse_head_limit(&tokens[pipe + 1..])?);
-        tokens.truncate(pipe);
-    }
-    if tokens.ends_with(&["2".to_owned(), ">".to_owned(), "/dev/null".to_owned()]) {
-        tokens.truncate(tokens.len() - 3);
-    }
-    if let Some(operator) = tokens
-        .iter()
-        .find(|token| matches!(token.as_str(), "|" | ">"))
-    {
-        return Err(format!(
-            "rg command does not support shell operator {operator:?}"
-        ));
-    }
-    if tokens.first().map(String::as_str) != Some("rg") {
-        return Err("rg command must start with \"rg\"".to_owned());
-    }
-    if tokens.len() == 1 {
-        return Err("rg command requires a pattern".to_owned());
-    }
-    Ok((tokens.split_off(1), limit))
 }
 
 fn scan_rg_command(command: &str) -> Result<Vec<String>, String> {
@@ -2107,7 +2100,8 @@ fn scan_rg_command(command: &str) -> Result<Vec<String>, String> {
         }
         if matches!(character, '|' | '>') {
             finish_token(&mut tokens, &mut token, &mut token_started);
-            tokens.push(character.to_string());
+            // NUL is rejected in input, so a quoted "|" or ">" remains data.
+            tokens.push(format!("\0{character}"));
             continue;
         }
         if matches!(character, '&' | ';' | '<' | '(' | ')') {
@@ -2599,8 +2593,11 @@ const fn is_false(value: &bool) -> bool {
     !*value
 }
 
-fn context_result_to_tool_result(reply: &ContextResult) -> CallToolResult {
-    CallToolResult::success(vec![ContentBlock::text(rg_format::format(reply))])
+fn context_result_to_tool_result(
+    reply: &ContextResult,
+    display: &rg_compat::Display,
+) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(rg_format::render(reply, display))])
 }
 
 fn search_result_to_tool_result(reply: &ContextResult, preview: SearchPreview) -> CallToolResult {
