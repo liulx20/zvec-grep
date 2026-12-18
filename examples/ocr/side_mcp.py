@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 from text_tool import TOOL as TEXT_TOOL
-from text_tool import dispatch
+from text_tool import dispatch, limit_reply
 
 TOOLS = (
     "semantic_search",
@@ -88,8 +88,10 @@ def serve(zg, sides):
                 request = json.loads(line)
                 method = request.get("method")
                 side = None
+                tool = None
                 if method == "tools/call":
                     params = request.get("params", {})
+                    tool = params.get("name")
                     arguments = params.setdefault("arguments", {})
                     try:
                         if not isinstance(arguments, dict):
@@ -101,13 +103,10 @@ def serve(zg, sides):
                             raise ValueError(
                                 "Use side=new or side=old; root is set by the comparison"
                             )
-                        if params.get("name") == "search_text":
+                        if tool == "search_text":
                             tool_name, arguments = dispatch(arguments, sides[side][0])
                             params.update(name=tool_name, arguments=arguments)
-                        elif (
-                            params.get("name") not in TOOLS
-                            or params.get("name") == "zvec_grep_rg"
-                        ):
+                        elif tool not in TOOLS or tool == "zvec_grep_rg":
                             raise ValueError("Unknown ZG tool")
                         arguments["root"] = str(sides[side][0])
                     except (TypeError, ValueError) as exc:
@@ -120,7 +119,7 @@ def serve(zg, sides):
                         )
                         continue
                 if method and "id" in request:
-                    pending[request["id"]] = (method, side)
+                    pending[request["id"]] = (method, side, tool)
                 backend.stdin.write(json.dumps(request) + "\n")
                 backend.stdin.flush()
         finally:
@@ -131,7 +130,7 @@ def serve(zg, sides):
         for line in backend.stdout:
             reply = json.loads(line)
             if "method" not in reply and "id" in reply:
-                method, side = pending.pop(reply["id"], (None, None))
+                method, side, tool = pending.pop(reply["id"], (None, None, None))
                 result = reply.get("result", {})
                 if method == "tools/list" and "tools" in result:
                     tools = [
@@ -158,6 +157,8 @@ def serve(zg, sides):
                         blocks[0]["text"] = label + blocks[0]["text"]
                     else:
                         blocks.insert(0, {"type": "text", "text": label})
+                    if tool == "search_text" and not result.get("isError"):
+                        blocks[0]["text"] = limit_reply(blocks[0]["text"])
             emit(reply)
     finally:
         if backend.poll() is None:

@@ -5,6 +5,16 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
+MAX_MATCHES = 100
+MAX_REPLY_CHARS = 16_000
+
+# The managed rg backend appends this footer only if it omitted results.
+# A search_text caller can narrow the query but cannot change the head bound.
+_RG_FOOTER = (
+    "\n\nMore matches were omitted by the explicit output bound. "
+    "Remove or increase the trailing `head` bound to see them."
+)
+
 TOOL = {
     "name": "search_text",
     "description": "Search repository file contents. Supply a literal query or set regex=true for a regular expression. Use globs to restrict paths. Do not write shell commands.",
@@ -161,4 +171,42 @@ def to_rg(args, root):
     command.extend(["-e", value])
     if path and not filters:
         command.extend(["--", path])
-    return "zvec_grep_rg", {"command": shlex.join(command)}
+    # Managed rg applies head globally before rendering context, unlike -m
+    # (per file). This is parsed by ZG, never sent to a shell.
+    return "zvec_grep_rg", {"command": f"{shlex.join(command)} | head -{MAX_MATCHES}"}
+
+
+def limit_reply(text):
+    """Bound the whole search_text reply, including revision and truncation notice."""
+    omitted = text.endswith(_RG_FOOTER)
+    if omitted:
+        text = text.removesuffix(_RG_FOOTER)
+    if not omitted and len(text) <= MAX_REPLY_CHARS:
+        return text
+
+    note = (
+        f"\n\nResults truncated (limits: {MAX_MATCHES} matching lines, "
+        f"{MAX_REPLY_CHARS:,} characters). Narrow query or globs for more."
+    )
+    room = MAX_REPLY_CHARS - len(note)
+    if len(text) <= room:
+        return text + note
+
+    # A minified line can exceed the entire budget. Keep its location and
+    # continue to the next hit. Never present a partial line as source.
+    lines = []
+    matched = False
+    for line in text.split("\n"):
+        if len(line) > room:
+            if matched and len(line) <= MAX_REPLY_CHARS:
+                break
+            marker = re.match(r"  \d+[:-]\t", line)
+            if not marker:
+                break
+            line = marker[0] + "[source line omitted]"
+            if len(line) > room:
+                break
+        lines.append(line)
+        matched = matched or bool(re.match(r"  \d+:\t", line))
+        room -= len(line) + 1
+    return "\n".join(lines) + note
