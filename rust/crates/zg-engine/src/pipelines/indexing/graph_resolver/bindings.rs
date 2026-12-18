@@ -365,6 +365,47 @@ fn java_type_definition(
     })
 }
 
+pub(super) fn java_base(
+    store: &IndexStore,
+    snapshot: &ResolutionSnapshot,
+    stored: &StoredPendingRef,
+    caches: &mut RuleCaches,
+) -> crate::EngineResult<Option<Outcome>> {
+    use super::GraphEdgeKind::{Extends, Implements};
+    let kind = stored.reference.ref_kind;
+    if stored.language != "java" || !matches!(kind, Extends | Implements) {
+        return Ok(None);
+    }
+    let raw = stored
+        .reference
+        .metadata
+        .get("rawText")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let names = crate::extraction::java_base_names(raw);
+    let mut matches = names.iter().filter(|name| {
+        name.as_str() == stored.reference.ref_name
+            || name.rsplit('.').next() == Some(&stored.name_tail)
+    });
+    let (Some(name), None) = (matches.next(), matches.next()) else {
+        return Ok(Some(Outcome::Deferred));
+    };
+    let binding = Binding {
+        ty: name.clone(),
+        file_id: stored.file_id,
+    };
+    let hit = java_type_definition(store, snapshot, stored, caches, &binding)?;
+    Ok(Some(match hit {
+        Some(hit) if kind != Implements || hit.symbol_type == Some(SymbolType::Interface) => {
+            Outcome::Resolved {
+                resolution: member_resolution(stored, &hit),
+                rule: Rule::Receiver,
+            }
+        }
+        _ => Outcome::Deferred,
+    }))
+}
+
 fn java_wildcard_prefix(import: &super::ImportReference) -> Option<&str> {
     import.specifier.strip_suffix(".*").or_else(|| {
         // Earlier extraction omitted `.*` from the saved path, but retained
@@ -655,6 +696,12 @@ fn type_import_matches(
             }
             return false;
         }
+        if let Some(base_url) = config.base_url.as_deref()
+            && let Some(base) = super::join_specifier(base_url, specifier)
+            && let Some(file) = super::alias_target_at(snapshot, "typescript", &base)
+        {
+            return file == candidate.file_id;
+        }
         // A nearer tsconfig is authoritative, including its explicit inheritance.
         break;
     }
@@ -792,6 +839,65 @@ fn field_binding(
     Ok(None)
 }
 
+/// TypeScript parameter properties and ordinary fields belong to the class
+/// declaring them. Read their types in that file's module scope.
+fn receiver_field(
+    store: &IndexStore,
+    snapshot: &ResolutionSnapshot,
+    caches: &mut RuleCaches,
+    owner: &NameIndexEntry,
+    field: &str,
+    stored: &StoredPendingRef,
+) -> crate::EngineResult<Option<Binding>> {
+    let mut owner = owner.clone();
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(owner.entity_id.clone()) {
+            return Ok(None);
+        }
+        if let Some(binding) = field_binding(store, snapshot, caches, &owner, field)? {
+            return Ok(Some(binding));
+        }
+        if stored.language != "typescript"
+            || snapshot
+                .lookup_candidates(field)
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| {
+                    entry.file_id == owner.file_id
+                        && entry.qualified_name == format!("{}::{field}", owner.qualified_name)
+                })
+        {
+            return Ok(None);
+        }
+        // Resolver writes are batched. The class's extends edge can still
+        // be pending when its member is read in this same sweep.
+        let (resolved, pending) = store.extends_bases(&owner.entity_id)?;
+        let base = match (resolved.as_slice(), pending.as_slice()) {
+            ([id], []) => snapshot
+                .entity_record(id)
+                .and_then(|record| snapshot.lookup_candidates(&record.name))
+                .and_then(|items| items.iter().find(|item| &item.entity_id == id))
+                .cloned(),
+            ([], [name]) => type_definition(
+                store,
+                snapshot,
+                stored,
+                caches,
+                &Binding {
+                    ty: name.clone(),
+                    file_id: owner.file_id,
+                },
+            )?,
+            _ => None,
+        };
+        let Some(base) = base.filter(|item| item.symbol_type == Some(SymbolType::Class)) else {
+            return Ok(None);
+        };
+        owner = base;
+    }
+}
+
 pub(super) fn resolve(
     store: &IndexStore,
     snapshot: &ResolutionSnapshot,
@@ -869,7 +975,7 @@ pub(super) fn resolve(
         if receiver.starts_with("ReturnType<typeof ") {
             break;
         }
-        let Some(binding) = field_binding(store, snapshot, caches, &owner, field)? else {
+        let Some(binding) = receiver_field(store, snapshot, caches, &owner, field, stored)? else {
             return Ok(None);
         };
         if let Some(object) = binding.ty.strip_prefix("typeof ")

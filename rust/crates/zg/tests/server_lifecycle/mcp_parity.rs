@@ -126,7 +126,7 @@ fn claude_receives_compact_instructions_on_http_and_stdio() -> Result<(), Box<dy
             .as_array()
             .ok_or("tool list")?
             .iter()
-            .find(|tool| tool["name"] == "zvec_grep_search")
+            .find(|tool| tool["name"] == "semantic_search")
             .ok_or("search tool")?;
         assert_eq!(
             search["description"],
@@ -189,7 +189,7 @@ fn modern_http_discovery_tools_errors_and_remote_continuation() -> Result<(), Bo
                     .as_array()
                     .expect("tools")
                     .iter()
-                    .find(|tool| tool["name"] == "zvec_grep_search")
+                    .find(|tool| tool["name"] == "semantic_search")
                     .expect("search tool");
                 let schema = &search["inputSchema"];
                 assert_eq!(schema["properties"]["limit"]["type"], "integer");
@@ -209,7 +209,7 @@ fn modern_http_discovery_tools_errors_and_remote_continuation() -> Result<(), Bo
         let invalid = rpc(&modern_post(
             port,
             "tools/call",
-            json!({"name":"zvec_grep_search", "arguments":{"root":workspace.path(), "query":"x", "limit":0}}),
+            json!({"name":"semantic_search", "arguments":{"root":workspace.path(), "query":"x", "limit":0}}),
             "",
         )?);
         assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
@@ -234,7 +234,7 @@ fn modern_http_discovery_tools_errors_and_remote_continuation() -> Result<(), Bo
             let replay = rpc(&modern_post(port, "tools/call", retry, "")?);
             assert_eq!(replay["error"]["code"], -32602, "{replay}");
             assert_eq!(embedding.requests.load(Ordering::SeqCst), count);
-            let search = json!({"name":"zvec_grep_search", "arguments":{"root":workspace.path(), "query":"consent", "autoUpdate":false}});
+            let search = json!({"name":"semantic_search", "arguments":{"root":workspace.path(), "query":"consent", "autoUpdate":false}});
             let first = rpc(&modern_post(port, "tools/call", search.clone(), "")?);
             let mut local = search;
             local["requestState"] = first["result"]["requestState"].clone();
@@ -373,7 +373,7 @@ fn modern_http_missing_index_requires_selection_and_survives_request_completion(
     let workspace = TempDir::new()?;
     let (mut guard, _) = start_server(&binary, &home, "agent", None, |_| {})?;
     let port = guard.listen.parse::<SocketAddr>()?.port();
-    let original = json!({"name": "zvec_grep_search", "arguments": {"root": workspace.path(), "fts": "needle"}});
+    let original = json!({"name": "semantic_search", "arguments": {"root": workspace.path(), "fts": "needle"}});
     let selection = rpc(&modern_post(port, "tools/call", original.clone(), "")?);
     assert_eq!(
         selection["result"]["resultType"], "input_required",
@@ -422,7 +422,7 @@ fn check_search_scalar_types(port: u16, root: &Path) -> Result<(), Box<dyn Error
         let invalid = rpc(&modern_post(
             port,
             "tools/call",
-            json!({"name": "zvec_grep_search", "arguments": arguments}),
+            json!({"name": "semantic_search", "arguments": arguments}),
             "",
         )?);
         assert_eq!(invalid["error"]["code"], -32602, "{invalid}");

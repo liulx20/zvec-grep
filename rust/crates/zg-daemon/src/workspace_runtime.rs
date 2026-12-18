@@ -968,6 +968,12 @@ impl IndexOperationProvider for WorkspaceRuntimeManager {
         WorkspaceRuntimeManager::info(self, engine, options).await
     }
 
+    async fn find_definition(&self, engine: &ZvecGrep, mut request: zg_engine::api::definition::DefinitionOptions) -> Result<Vec<zg_engine::api::definition::CallDefinition>, EngineError> {
+        if request.signal.is_none() { request.signal = Some(self.inner.shutdown.child_token()); }
+        let _activity = self.existing_activity(Some(&request.root))?;
+        engine.find_definition(request).await
+    }
+
     async fn relationships(
         &self,
         engine: &ZvecGrep,

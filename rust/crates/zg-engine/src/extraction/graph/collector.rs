@@ -1853,7 +1853,11 @@ fn peel_declarator_name(node: Node<'_>, source: &[u8]) -> Option<String> {
             // A `typedef` spells its new name with the type grammar's own
             // identifier (`typedef Iter<Element> iterator`).
             "identifier" | "field_identifier" | "type_identifier" => {
-                return Some(node_text(current, source).to_owned());
+                // Anonymous bit-fields and parser recovery can expose a
+                // missing identifier. It binds no name, so never persist an
+                // empty receiver binding that rejects the whole file graph.
+                let name = node_text(current, source);
+                return (!name.trim().is_empty()).then(|| name.to_owned());
             }
             "pointer_declarator"
             | "reference_declarator"
@@ -3030,7 +3034,11 @@ pub(crate) fn collect_inheritance_edges(
         clauses.push((GraphEdgeKind::Extends, base));
     }
     for (ref_kind, clause) in clauses {
-        let dbg_names = type_names_from_clause(clause, source, &*context);
+        let dbg_names = if format == FileFormat::Java {
+            super::super::java_base_names(node_text(clause, source))
+        } else {
+            type_names_from_clause(clause, source, &*context)
+        };
         for name in dbg_names {
             context.add_inheritance_edge(
                 ref_kind,
@@ -3489,6 +3497,26 @@ mod tests {
                 ("b".to_owned(), "Right".to_owned(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn skips_missing_cpp_binding_names_but_keeps_named_fields() {
+        let grammar = tree_sitter_cpp::LANGUAGE.into();
+        assert_eq!(
+            bindings(
+                FileFormat::Cpp,
+                &grammar,
+                "struct Flags { unsigned : 1; unsigned enabled : 1; };",
+            ),
+            vec![("enabled".to_owned(), "unsigned".to_owned(), 1)]
+        );
+        let recovered = bindings(
+            FileFormat::Cpp,
+            &grammar,
+            "class C { Q_SIGNALS: void valueChanged(const Base::Quantity&); Widget* member_; };",
+        );
+        assert!(recovered.iter().all(|(name, _, _)| !name.trim().is_empty()));
+        assert!(recovered.iter().any(|(name, _, _)| name == "member_"));
     }
 
     #[test]

@@ -168,7 +168,16 @@ impl StreamableHttpClient for LoopbackHttpClient {
         ) {
             return Ok(StreamableHttpPostResponse::Accepted);
         }
-        if !response.status().is_success() {
+        // Invalid MCP arguments are returned as HTTP 400 with a JSON-RPC error.
+        // Relay that reply with its request ID so the stdio caller can finish.
+        let rpc_bad_request = response.status() == StatusCode::BAD_REQUEST
+            && matches!(&message, ClientJsonRpcMessage::Request(_))
+            && response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(header_text)
+                .is_some_and(|value| value.starts_with(JSON));
+        if !response.status().is_success() && !rpc_bad_request {
             return Err(unexpected_response(response).await);
         }
 
@@ -202,9 +211,18 @@ impl StreamableHttpClient for LoopbackHttpClient {
                     .await
                     .map_err(LoopbackHttpError::from)?
                     .to_bytes();
-                let message = serde_json::from_slice::<ServerJsonRpcMessage>(&bytes)
+                let reply = serde_json::from_slice::<ServerJsonRpcMessage>(&bytes)
                     .map_err(LoopbackHttpError::from)?;
-                Ok(StreamableHttpPostResponse::Json(message, response_session))
+                if rpc_bad_request
+                    && !matches!((&message, &reply),
+                    (ClientJsonRpcMessage::Request(req), ServerJsonRpcMessage::Error(err))
+                        if err.id.as_ref() == Some(&req.id))
+                {
+                    return Err(StreamableHttpError::UnexpectedServerResponse(
+                        "HTTP 400 without a matching JSON-RPC error".into(),
+                    ));
+                }
+                Ok(StreamableHttpPostResponse::Json(reply, response_session))
             }
             _ => Err(StreamableHttpError::UnexpectedContentType(
                 content_type.and_then(|value| header_text(&value).map(str::to_owned)),
@@ -400,6 +418,66 @@ mod tests {
     use rmcp::transport::streamable_http_client::StreamableHttpError;
 
     use super::{apply_custom_headers, is_loopback_host};
+
+    #[tokio::test]
+    async fn bad_request_forwards_only_the_matching_rpc_error() {
+        use rmcp::model::ClientJsonRpcMessage;
+        use rmcp::transport::streamable_http_client::{
+            StreamableHttpClient, StreamableHttpPostResponse,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for reply_id in [7, 8] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listen");
+            let address = listener.local_addr().expect("address");
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    headers.push(stream.read_u8().await.expect("header"));
+                }
+                let body = serde_json::json!({"jsonrpc":"2.0","id":reply_id,
+                    "error":{"code":-32602,"message":"root must be an absolute path"}})
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write reply");
+            });
+            let request: ClientJsonRpcMessage = serde_json::from_value(serde_json::json!(
+                {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"find_callers","arguments":{"root":"server","symbol":"f"}}}
+            )).expect("request");
+            let outcome = super::LoopbackHttpClient
+                .post_message(
+                    format!("http://{address}/mcp").into(),
+                    request,
+                    None,
+                    None,
+                    HashMap::new(),
+                )
+                .await;
+            if reply_id == 7 {
+                let Ok(StreamableHttpPostResponse::Json(message, _)) = outcome else {
+                    panic!("expected JSON-RPC error")
+                };
+                assert_eq!(
+                    serde_json::to_value(message).expect("serialize")["error"]["code"],
+                    -32602
+                );
+            } else {
+                assert!(matches!(
+                    outcome,
+                    Err(StreamableHttpError::UnexpectedServerResponse(_))
+                ));
+            }
+            server.await.expect("server finished");
+        }
+    }
 
     #[tokio::test]
     async fn index_stream_delivers_fragmented_progress_before_the_result() {

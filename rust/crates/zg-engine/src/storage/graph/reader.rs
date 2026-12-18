@@ -12,7 +12,29 @@ use crate::domain::{FileEdge, GraphEdgeKind};
 use rusqlite::{Row, params_from_iter};
 use serde_json::Value;
 
+pub(crate) struct CallSite {
+    pub reference: Option<String>,
+    pub column: Option<usize>,
+    pub target: Option<String>,
+}
+
 impl SqliteGraphStorage {
+    pub(crate) fn calls_at_line(&self, file: u32, line: u32) -> Result<Vec<CallSite>> {
+        // Direct edges can have no reference_name; their target still identifies the definition.
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT DISTINCT reference_name, col, CASE WHEN status = 'resolved' THEN target END
+             FROM edges WHERE file_id = ?1 AND line = ?2 AND kind = 'calls' ORDER BY 2, 1, 3",
+        )?;
+        let rows = stmt.query_map((file, line), |row| {
+            Ok(CallSite {
+                reference: row.get(0)?,
+                column: row.get(1)?,
+                target: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Stream resolved one-hop edges from one SQL execution, without ordering them.
     /// The callback may stop before exhausting the cursor.
     /// `None` selects all kinds; `Some(&[])` selects none.
@@ -165,13 +187,17 @@ impl SqliteGraphStorage {
     ///
     /// # Errors
     /// Propagates SQLite errors.
-    pub(crate) fn inheritance_bases(&self, entity_id: &str) -> Result<(Vec<String>, Vec<String>)> {
+    pub(crate) fn inheritance_bases(
+        &self,
+        entity_id: &str,
+        extends_only: bool,
+    ) -> Result<(Vec<String>, Vec<String>)> {
         nonempty(entity_id)?;
         let mut statement = self.connection.prepare_cached(
             "SELECT target, reference_name, status FROM edges
-             WHERE source = ?1 AND kind IN ('extends', 'implements') ORDER BY id",
+             WHERE source = ?1 AND kind IN ('extends', 'implements') AND (?2 = 0 OR kind='extends') ORDER BY id",
         )?;
-        let rows = statement.query_map([entity_id], |row| {
+        let rows = statement.query_map(rusqlite::params![entity_id, extends_only], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, Option<String>>(1)?,

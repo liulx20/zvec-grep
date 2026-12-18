@@ -75,3 +75,41 @@ pub(crate) fn vector_content_for_fragment(
 ) -> Vec<Content> {
     service::vector_content_for_fragment(content, metadata, max_chars)
 }
+
+/// Direct supertypes only. A type argument of an implemented interface is
+/// not itself an implemented interface. Unsupported annotated syntax is skipped.
+pub(crate) fn java_base_names(clause: &str) -> Vec<String> {
+    let Some(types) = clause
+        .strip_prefix("extends")
+        .or_else(|| clause.strip_prefix("implements"))
+    else {
+        return Vec::new();
+    };
+    let mut depth = 0usize;
+    let mut stem = String::new();
+    for ch in types.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' => {
+                let Some(d) = depth.checked_sub(1) else {
+                    return Vec::new();
+                };
+                depth = d;
+            }
+            c if depth == 0 => stem.push(c),
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Vec::new();
+    }
+    stem.split(',')
+        .map(str::trim)
+        .filter(|n| {
+            !n.is_empty()
+                && n.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
+        })
+        .map(str::to_owned)
+        .collect()
+}

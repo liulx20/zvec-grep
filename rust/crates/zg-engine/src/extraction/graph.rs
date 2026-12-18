@@ -380,7 +380,9 @@ impl WalkContext {
     /// Buffers a name-based reference, deduplicating repeated collection at the
     /// same source position. Calls at different positions remain distinct.
     pub(crate) fn add_name_edge(&mut self, edge: NameEdge) {
-        if !self.collecting {
+        // Missing parser nodes and syntax with no named target describe no
+        // resolvable reference. Keep other evidence in the file indexable.
+        if !self.collecting || edge.ref_name.trim().is_empty() {
             return;
         }
         // Containment uses its own buffer ([`Self::add_contains_edge`]); every
@@ -504,7 +506,7 @@ impl WalkContext {
         column: usize,
         until: Option<usize>,
     ) {
-        if !self.collecting {
+        if !self.collecting || name.trim().is_empty() {
             return;
         }
         // Bindings bypass the name-edge dedup: rebinding one name to a
@@ -664,6 +666,21 @@ impl WalkContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_empty_reference_names_without_losing_valid_evidence() {
+        let mut context = WalkContext::new();
+        let owner = context.next_entity_index();
+        context.add_call_edge(owner, "", None, None, None, 1, 0);
+        context.add_import_edge("  ", None, 1, 0);
+        context.add_declare_binding(owner, "", "Widget", 1, 0, None);
+        context.add_declare_binding(owner, "member", "Widget", 2, 0, None);
+        context.add_call_edge(owner, "run", Some("member"), None, None, 3, 0);
+        let edges = context.name_edges();
+        assert_eq!(edges.len(), 2);
+        assert_eq!(edges[0].ref_name, "member");
+        assert_eq!(edges[1].ref_name, "run");
+    }
 
     #[test]
     fn allocates_entity_indices_in_walk_order() {

@@ -67,7 +67,7 @@ fn relationship_tools_advertise_read_only_schemas_in_both_toolsets() {
         ZvecGrepMcpServer::agent_direct(Arc::new(ZvecGrep::new())),
         ZvecGrepMcpServer::full_direct(Arc::new(ZvecGrep::new()), Arc::new(Status)),
     ] {
-        for name in ["zvec_grep_callers", "zvec_grep_callees"] {
+        for name in ["find_callers", "find_callees"] {
             let tool = server
                 .listed_tools()
                 .into_iter()
@@ -153,6 +153,7 @@ impl RelationshipsOnly {
             truncated: true,
             edges: vec![
                 RelationshipEdge {
+                    via_interface: None,
                     kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                     direction: if incoming {
                         Direction::In
@@ -175,6 +176,7 @@ impl RelationshipsOnly {
                     column: Some(0),
                 },
                 RelationshipEdge {
+                    via_interface: None,
                     kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                     direction: if incoming {
                         Direction::In
@@ -221,7 +223,7 @@ async fn relationship_wire_calls_route_without_indexing_and_return_only_text() {
                 .await
         });
         let client = ().serve(client_io).await.expect("client");
-        for name in ["zvec_grep_callers", "zvec_grep_callees"] {
+        for name in ["find_callers", "find_callees"] {
             for arguments in [
                 json!({"root": "relative", "symbol": "run"}),
                 json!({"root": format!("{}/../other", root()), "symbol": "run"}),
@@ -243,7 +245,7 @@ async fn relationship_wire_calls_route_without_indexing_and_return_only_text() {
             }
         }
         assert!(provider.calls.lock().expect("recorded calls").is_empty(), "invalid input must not reach the provider/daemon");
-        for (name, endpoint) in [("zvec_grep_callers", "Caller"), ("zvec_grep_callees", "Callee")] {
+        for (name, endpoint) in [("find_callers", "Caller"), ("find_callees", "Callee")] {
             let response = client
                 .call_tool(
                     CallToolRequestParams::new(name).with_arguments(
@@ -263,7 +265,7 @@ async fn relationship_wire_calls_route_without_indexing_and_return_only_text() {
             assert!(text.contains(endpoint), "{text}");
             assert!(text.contains("(symbol unavailable)"), "{text}");
             assert!(text.contains("... more call sites omitted"), "{text}");
-            let call_file = if name == "zvec_grep_callers" { "src/edge.rs" } else { "src/subject.rs" };
+            let call_file = if name == "find_callers" { "src/edge.rs" } else { "src/subject.rs" };
             assert!(text.contains(&format!("call at {call_file}:12:1")), "{text}");
         }
         {

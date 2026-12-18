@@ -89,6 +89,19 @@ impl EngineService {
         }
     }
 
+    pub(crate) async fn find_definition(
+        &self,
+        options: crate::api::definition::DefinitionOptions,
+    ) -> Result<Vec<crate::api::definition::CallDefinition>, EngineError> {
+        self.ensure_open()?;
+        relationships::service::definition(
+            &self.indexing,
+            options,
+            self.read_session_cache().as_ref(),
+        )
+        .await
+    }
+
     pub(crate) async fn relationships(
         &self,
         direction: Direction,

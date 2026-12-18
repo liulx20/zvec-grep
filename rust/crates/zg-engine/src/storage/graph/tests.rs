@@ -888,7 +888,8 @@ fn pending_declarations_preserve_writeback_boundaries() {
     assert_eq!(next.refs[0].reference.ref_name, "save");
     assert_eq!(next.next_cursor, None);
     assert_eq!(
-        db.inheritance_bases("child").expect("committed base"),
+        db.inheritance_bases("child", false)
+            .expect("committed base"),
         (vec!["base".into()], vec![])
     );
 

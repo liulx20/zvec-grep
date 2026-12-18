@@ -113,6 +113,26 @@ impl ReadView<'_> {
         self.state.files.fetch(ids)
     }
 
+    pub(crate) fn file_at_path(
+        &self,
+        path: &crate::domain::SourcePath,
+    ) -> EngineResult<Option<FileId>> {
+        self.state.files.id_at_path(path)
+    }
+
+    pub(crate) fn calls_at_line(
+        &self,
+        file: FileId,
+        line: u32,
+    ) -> EngineResult<Vec<super::super::graph::CallSite>> {
+        self.state
+            .graph
+            .as_ref()
+            .map_err(|error| EngineError::from_report(error.clone()))?
+            .calls_at_line(file.get(), line)
+            .map_err(graph_error)
+    }
+
     pub(crate) fn ensure_graph(&self) -> EngineResult<()> {
         self.state
             .graph
@@ -144,6 +164,19 @@ impl ReadView<'_> {
                 read(&mut rows)
             })
             .map_err(graph_error)?
+    }
+
+    pub(crate) fn java_imports(&self, file: FileId) -> EngineResult<Vec<String>> {
+        Ok(self
+            .state
+            .graph
+            .as_ref()
+            .map_err(|error| EngineError::from_report(error.clone()))?
+            .import_references(file.get())
+            .map_err(graph_error)?
+            .into_iter()
+            .map(|import| import.specifier)
+            .collect())
     }
 
     pub(crate) fn search_fts(

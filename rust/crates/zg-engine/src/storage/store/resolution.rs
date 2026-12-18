@@ -773,7 +773,18 @@ impl IndexStore {
     ) -> EngineResult<(Vec<String>, Vec<String>)> {
         self.read(|state| {
             graph(state)?
-                .inheritance_bases(entity_id)
+                .inheritance_bases(entity_id, false)
+                .map_err(graph_error)
+        })
+    }
+
+    pub(crate) fn extends_bases(
+        &self,
+        entity_id: &str,
+    ) -> EngineResult<(Vec<String>, Vec<String>)> {
+        self.read(|state| {
+            graph(state)?
+                .inheritance_bases(entity_id, true)
                 .map_err(graph_error)
         })
     }

@@ -1228,3 +1228,49 @@ async fn rust_glob_imports_respect_local_types_and_explicit_imports() {
         }).await;
     }
 }
+
+#[tokio::test]
+async fn callers_fix_ts_inherited_parameter_property_and_shadow() {
+    check_case(Case {
+        name: "inherited_parameter_property",
+        files: vec![
+            SourceFile {path:"tsconfig.json",source:r#"{"compilerOptions":{"baseUrl":"."}}"#},
+            SourceFile {path:"lib/targets.ts",source:"export class Left { act() {} }\nexport class Right { act() {} }"},
+            SourceFile {path:"base.ts",source:"import { Left } from 'lib/targets';\nexport class Base { constructor(protected dep: Left) {} }"},
+            SourceFile {path:"child.ts",source:"import { Base } from './base';\nimport { Right } from 'lib/targets';\nclass Child extends Base { act() { this.dep.act(); } }\nclass Shadow extends Base { dep: Right; run() { this.dep.act(); } }"},
+        ],
+        queries:vec![Query {operation:"callers",symbol:"Left::act",expected:json!([{"edges":[{"symbol":{"name":"Child::act"}}]}]),..Query::default()}],
+    }).await;
+}
+
+#[tokio::test]
+async fn callers_fix_cpp_nested_indexed_member_and_aliases() {
+    check_case(Case {
+        name:"nested_indexed_receiver",
+        files:vec![
+            SourceFile {path:"types.h",source:"namespace demo { struct Target { void run(); }; struct Other { void run(); }; struct Meta { using Ptr = std::shared_ptr<Target>; }; }"},
+            SourceFile {path:"owner.h",source:"#include \"types.h\"\nnamespace demo { class Outer { using Ptr = Meta::Ptr; class Inner { std::vector<Ptr> rows; std::vector<std::shared_ptr<Other>> others; void check(); }; }; }"},
+            SourceFile {path:"owner.cpp",source:"#include \"owner.h\"\nnamespace demo { void Target::run() {} void Other::run() {}\nvoid Outer::Inner::check() { rows[0]->run(); others[0]->run(); } }"},
+        ],
+        queries:vec![Query {operation:"callers",symbol:"demo::Target::run",file:Some("owner.cpp"),expected:json!([{"edges":[{"line":3,"column":29}]}]),..Query::default()}],
+    }).await;
+}
+
+#[tokio::test]
+async fn callers_fix_java_interface_dispatch_respects_parameter_type_and_target() {
+    check_case(Case {
+        name:"bounded_interface_dispatch",
+        files:vec![
+            SourceFile {path:"a/Arg.java",source:"package a; public class Arg {}"},
+            SourceFile {path:"b/Arg.java",source:"package b; public class Arg {}"},
+            SourceFile {path:"api/Work.java",source:"package api; import a.Arg; public interface Work { void run(Arg arg); }"},
+            SourceFile {path:"api/Other.java",source:"package api; import b.Arg; public interface Other { void run(Arg arg); }"},
+            SourceFile {path:"impl/Worker.java",source:"package impl; import api.Work; import api.Other; public class Worker implements Work, Other {\npublic void run(final a.Arg value) {}\npublic void run(b.Arg other) {}\n}"},
+            SourceFile {path:"app/Use.java",source:"package app; import api.Work; import api.Other; public class Use {\nvoid first(Work work, a.Arg arg) { work.run(arg); }\nvoid second(Other other, b.Arg arg) { other.run(arg); }\n}"},
+        ],
+        queries:vec![Query {operation:"callers",symbol:"Worker::run",expected:json!([
+            {"startLine":2,"edges":[{"line":2,"viaInterface":{"name":"Work::run"}}]},
+            {"startLine":3,"edges":[{"line":3,"viaInterface":{"name":"Other::run"}}]}
+        ]),..Query::default()}],
+    }).await;
+}

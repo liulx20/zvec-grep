@@ -204,7 +204,7 @@ impl ClientHandler for Client {
 }
 
 fn request(root: &Path) -> CallToolRequestParams {
-    CallToolRequestParams::new("zvec_grep_search").with_arguments(
+    CallToolRequestParams::new("semantic_search").with_arguments(
         json!({"root": root, "fts": "needle"})
             .as_object()
             .expect("arguments")

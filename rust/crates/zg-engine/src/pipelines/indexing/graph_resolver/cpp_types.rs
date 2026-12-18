@@ -228,6 +228,12 @@ fn named_type(
     let absolute = name.starts_with("::");
     let name = name.trim_start_matches("::");
     let tail = name.rsplit("::").next().unwrap_or(name);
+    if matches!(name, "std::unique_ptr" | "std::shared_ptr") && arguments.len() == 1 {
+        return Ok(
+            materialize(store, snapshot, caches, context, &arguments[0], remaining)?
+                .map(|element| Type::SmartPointer(Box::new(element))),
+        );
+    }
     let Some(candidates) = snapshot.lookup_candidates(tail) else {
         return Ok(None);
     };
@@ -277,12 +283,6 @@ fn named_type(
             [hit] => return Ok(Some(Type::Class((*hit).clone()))),
             _ => return Ok(None),
         }
-    }
-    if matches!(name, "std::unique_ptr" | "std::shared_ptr") && arguments.len() == 1 {
-        return Ok(
-            materialize(store, snapshot, caches, context, &arguments[0], remaining)?
-                .map(|element| Type::SmartPointer(Box::new(element))),
-        );
     }
     // Preserve the previous rule's bare-name support when there is one class
     // identity and no nearer alias. A qualified path never falls back by tail.
@@ -334,6 +334,24 @@ fn type_aliases(
                 })
                 .map(|binding| (file, binding.clone())),
         );
+    }
+    // Class-scoped using declarations may be represented by their own
+    // entity instead of the translation unit. Resolve the alias in its
+    // declaring scope, including qualified aliases in another header.
+    for hit in snapshot
+        .lookup_candidates(qualified.rsplit("::").next().unwrap_or(qualified))
+        .unwrap_or_default()
+    {
+        if hit.qualified_name == qualified
+            && hit.symbol_type == Some(SymbolType::Alias)
+            && compatible(snapshot, hit)
+        {
+            for binding in declarations(store, caches, &hit.entity_id)? {
+                if qualified.rsplit("::").next() == Some(binding.name.as_str()) {
+                    aliases.push((hit.file_id, binding.clone()));
+                }
+            }
+        }
     }
     Ok(aliases)
 }
@@ -607,11 +625,48 @@ pub(super) fn resolve_receiver(
         return Ok(None);
     };
     let context = Context::reference(snapshot, stored);
-    let active = binding(store, caches, &context, receiver)?;
-    if active.is_none() {
-        return Ok(None);
-    }
-    let Some(ty) = variable_type(store, snapshot, caches, &context, receiver, 16)? else {
+    let subscript = receiver
+        .strip_prefix("index:(")
+        .and_then(|s| s.strip_suffix(')'));
+    let ty = if let Some(inner) = subscript {
+        let (mut origin, decl) = if let Some(local) = binding(store, caches, &context, inner)? {
+            (context.clone(), local)
+        } else if let Some((scope, field)) =
+            super::member_declaration(store, snapshot, stored, inner, caches)?
+        {
+            let (Some(file), Some(owner)) = (scope.declared_in, scope.entity) else {
+                return Ok(None);
+            };
+            (
+                Context {
+                    file,
+                    owner,
+                    scope: scope.name,
+                    position: context.position,
+                },
+                field,
+            )
+        } else {
+            return Ok(None);
+        };
+        origin.position = (decl.line as usize, decl.column as usize);
+        let Some((name, args)) = template_name(&decl.bound_type) else {
+            return Ok(None);
+        };
+        if !matches!(name.as_str(), "std::vector" | "std::array" | "std::deque") {
+            return Ok(None);
+        }
+        let Some(element) = args.first() else {
+            return Ok(None);
+        };
+        materialize(store, snapshot, caches, &origin, element, 16)?
+    } else {
+        if binding(store, caches, &context, receiver)?.is_none() {
+            return Ok(None);
+        }
+        variable_type(store, snapshot, caches, &context, receiver, 16)?
+    };
+    let Some(ty) = ty else {
         return Ok(Some(Outcome::Deferred));
     };
     let arrow = stored
@@ -619,7 +674,13 @@ pub(super) fn resolve_receiver(
         .metadata
         .get("rawText")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|raw| raw.contains("->"));
+        .and_then(|raw| raw.strip_suffix(stored.name_tail.as_str()))
+        .is_some_and(|base| base.trim_end().ends_with("->"));
+    // An indexed class value may overload operator->; its own members do not
+    // establish which pointee the overload returns.
+    if subscript.is_some() && arrow && matches!(ty, Type::Class(_)) {
+        return Ok(Some(Outcome::Deferred));
+    }
     let Some(owner) = class_for_member(&ty, arrow) else {
         return Ok(Some(Outcome::Deferred));
     };

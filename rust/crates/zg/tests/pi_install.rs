@@ -295,7 +295,7 @@ fn stdio_install_is_idempotent_and_uninstall_preserves_user_content() {
     assert_eq!(server["exposure"], "direct");
     assert!(server.get("cwd").is_none());
     let guidance = fs::read_to_string(home.join("AGENTS.md")).expect("guidance");
-    assert!(guidance.contains("mcp__zvec_grep__zvec_grep_search"));
+    assert!(guidance.contains("mcp__zvec_grep__semantic_search"));
     assert!(guidance.contains("default agent toolset offers search only"));
     assert!(guidance.contains("zg --auth grant"));
     assert!(guidance.contains("do not substitute `--allow-remote`"));
@@ -362,7 +362,7 @@ fn transport_switch_preserves_ui_choices_and_http_authentication() {
     );
     server["enabled"] = json!(false);
     server["exposure"] = json!("codemode");
-    server["toolExposure"] = json!({"zvec_grep_search": "direct"});
+    server["toolExposure"] = json!({"semantic_search": "direct"});
     server["env"] = json!({"CUSTOM": "value"});
     server["cwd"] = json!("workspace");
     server["customField"] = json!(true);
@@ -429,7 +429,7 @@ fn transport_switch_preserves_ui_choices_and_http_authentication() {
     assert_eq!(server["exposure"], "codemode");
     assert_eq!(
         server["toolExposure"],
-        json!({"zvec_grep_search": "direct"})
+        json!({"semantic_search": "direct"})
     );
     assert_eq!(server["customField"], true);
 }

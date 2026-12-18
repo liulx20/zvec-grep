@@ -346,6 +346,9 @@ fn classify(
     if let Some(outcome) = cpp_types::resolve_constructor(store, snapshot, stored, caches)? {
         return Ok(outcome);
     }
+    if let Some(outcome) = bindings::java_base(store, snapshot, stored, caches)? {
+        return Ok(outcome);
+    }
     if let Some(outcome) = cpp_types::resolve_receiver(store, snapshot, stored, caches)? {
         return Ok(outcome);
     }
@@ -3122,6 +3125,19 @@ fn member_type_of(
     receiver: &str,
     caches: &mut RuleCaches,
 ) -> crate::EngineResult<Option<String>> {
+    Ok(
+        member_declaration(store, snapshot, stored, receiver, caches)?
+            .map(|(_, field)| field.bound_type),
+    )
+}
+
+fn member_declaration(
+    store: &IndexStore,
+    snapshot: &ResolutionSnapshot,
+    stored: &StoredPendingRef,
+    receiver: &str,
+    caches: &mut RuleCaches,
+) -> crate::EngineResult<Option<(ClassScope, DeclaredBinding)>> {
     for scope in owner_class_scopes(store, snapshot, stored)? {
         let Some(entity) = scope.entity.as_deref() else {
             continue;
@@ -3136,10 +3152,10 @@ fn member_type_of(
         if let Some(bound) = bindings
             .iter()
             .filter(|binding| binding.name == receiver)
-            .map(|binding| binding.bound_type.clone())
+            .cloned()
             .next_back()
         {
-            return Ok(Some(bound));
+            return Ok(Some((scope, bound)));
         }
     }
     Ok(None)

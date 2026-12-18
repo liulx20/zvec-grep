@@ -200,6 +200,7 @@ mod tests {
             },
             truncated: true,
             edges: vec![RelationshipEdge {
+                via_interface: None,
                 kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                 direction: zg_engine::api::relationships::Direction::Out,
                 file_path: "src/caller.rs".into(),
@@ -264,6 +265,7 @@ mod tests {
                 symbol: symbol.clone(),
                 truncated: false,
                 edges: vec![RelationshipEdge {
+                    via_interface: None,
                     kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                     direction: zg_engine::api::relationships::Direction::Out,
                     file_path: path,

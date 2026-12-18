@@ -213,7 +213,7 @@ fn verify_previews(
             if matches!(preview, "short" | "full") {
                 let reply = bridge.request(&json!({
                     "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": { "name": "zvec_grep_search", "arguments": {
+                    "params": { "name": "semantic_search", "arguments": {
                         "root": root, "fts": "quasarneedle", "globs": [path],
                         "limit": 1, "autoUpdate": false, "preview": preview
                     } }

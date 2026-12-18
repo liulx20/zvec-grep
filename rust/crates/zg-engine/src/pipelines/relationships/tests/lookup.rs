@@ -396,3 +396,65 @@ async fn literal_dotted_names_round_trip_before_qualified_fallback() {
         assert!(fixture.callers(query).await.matches.is_empty(), "{query}");
     }
 }
+
+#[tokio::test]
+async fn definition_by_name_preserves_ambiguity_and_filters_before_preview() {
+    use crate::api::definition::DefinitionOptions;
+    let fixture = Fixture::new();
+    let lookup = |symbol: &str, file: Option<&str>| {
+        fixture.engine.find_definition(DefinitionOptions {
+            root: fixture.root.clone(),
+            file: file.map(Into::into),
+            line: None,
+            symbol: Some(symbol.to_owned()),
+            signal: None,
+        })
+    };
+    let all = lookup(" run ", None).await.unwrap();
+    let names: Vec<_> = all
+        .iter()
+        .map(|item| item.target.as_ref().unwrap().location.name.as_str())
+        .collect();
+    assert_eq!(names, ["red::run", "blue::run", "run"]);
+    for (symbol, file, expected) in [
+        ("red.run", None, "red::run"),
+        ("blue::run", Some("a.rs"), "blue::run"),
+        ("::run", None, "run"),
+        ("run", Some("z.rs"), "run"),
+    ] {
+        let found = lookup(symbol, file).await.unwrap();
+        assert_eq!(found.len(), 1);
+        let preview = found[0].target.as_ref().unwrap();
+        assert_eq!(preview.location.name, expected);
+        assert_eq!(preview.source, ["fn run() {}"]);
+    }
+    for (symbol, file) in [("red.run", Some("z.rs")), ("RUN", None), ("missing", None)] {
+        assert!(lookup(symbol, file).await.unwrap().is_empty());
+    }
+    assert!(lookup("run", Some("../a.rs")).await.is_err());
+    assert!(lookup("run", Some("missing.rs")).await.is_err());
+}
+
+#[test]
+fn definition_rejects_incomplete_or_invalid_queries() {
+    use crate::api::definition::DefinitionOptions;
+    for (file, line, symbol) in [
+        (None, None, None),
+        (None, None, Some("  ")),
+        (Some("a.rs"), None, None),
+        (None, Some(2), Some("run")),
+        (Some("a.rs"), Some(0), Some("run")),
+    ] {
+        let options = DefinitionOptions {
+            root: Default::default(),
+            file: file.map(Into::into),
+            line,
+            symbol: symbol.map(Into::into),
+            signal: None,
+        };
+        assert_eq!(
+            options.validate().unwrap_err().code(),
+            EngineError::INVALID_ARGUMENT
+        );
+    }
+}

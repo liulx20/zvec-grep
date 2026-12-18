@@ -295,9 +295,9 @@ fn qoder_manages_owned_permissions_and_both_clients() {
             .as_array()
             .expect("allow")
             .iter()
-            .any(|rule| rule == "mcp__zvec_grep__zvec_grep_search")
+            .any(|rule| rule == "mcp__zvec_grep__semantic_search")
     );
-    for tool in ["zvec_grep_callers", "zvec_grep_callees"] {
+    for tool in ["find_callers", "find_callees"] {
         assert!(
             parsed["permissions"]["allow"]
                 .as_array()
@@ -383,11 +383,11 @@ fn qoder_force_drops_unmanaged_always_allow_tools() {
                 "zvec_grep": {
                     "type": "http",
                     "url": "https://example.test/user-owned-mcp",
-                    "alwaysAllow": ["user_tool", "zvec_grep_search"]
+                    "alwaysAllow": ["user_tool", "semantic_search"]
                 }
             },
             "permissions": {
-                "allow": ["mcp__zvec_grep__zvec_grep_search"]
+                "allow": ["mcp__zvec_grep__semantic_search"]
             }
         }))
         .expect("serialize"),
@@ -404,10 +404,10 @@ fn qoder_force_drops_unmanaged_always_allow_tools() {
     assert_eq!(
         installed["mcpServers"]["zvec_grep"]["alwaysAllow"],
         serde_json::json!([
-            "zvec_grep_search",
+            "semantic_search",
             "zvec_grep_rg",
-            "zvec_grep_callers",
-            "zvec_grep_callees"
+            "find_callers",
+            "find_callees"
         ])
     );
 }
@@ -501,7 +501,7 @@ fn claude_opencode_and_cursor_match_the_typescript_shapes() {
     let guidance =
         fs::read_to_string(temporary.path().join("AGENTS.md")).expect("OpenCode guidance");
     assert!(
-        guidance.contains("use `zvec_grep_zvec_grep_callers` or `zvec_grep_zvec_grep_callees`")
+        guidance.contains("use `zvec_grep_find_callers` or `zvec_grep_find_callees`")
     );
     assert_eq!(
         json(&opencode)["mcp"]["zvec_grep"]["headers"]["Authorization"],

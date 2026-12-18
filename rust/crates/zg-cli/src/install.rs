@@ -34,10 +34,10 @@ const GROK_PERMISSION_END: &str = "# ZVEC_GREP_PERMISSION_END";
 const GUIDANCE_START: &str = "<!-- ZVEC_GREP_START -->";
 const GUIDANCE_END: &str = "<!-- ZVEC_GREP_END -->";
 const CLAUDE_PERMISSION: &str = "mcp__zvec_grep__*";
-const SEARCH_PERMISSION: &str = "mcp__zvec_grep__zvec_grep_search";
+const SEARCH_PERMISSION: &str = "mcp__zvec_grep__semantic_search";
 const RG_PERMISSION: &str = "mcp__zvec_grep__zvec_grep_rg";
-const CALLERS_PERMISSION: &str = "mcp__zvec_grep__zvec_grep_callers";
-const CALLEES_PERMISSION: &str = "mcp__zvec_grep__zvec_grep_callees";
+const CALLERS_PERMISSION: &str = "mcp__zvec_grep__find_callers";
+const CALLEES_PERMISSION: &str = "mcp__zvec_grep__find_callees";
 // Persisted ownership markers stay stable across CLI grammar migrations.
 const QODER_DESCRIPTION: &str = "Managed by zg install";
 const QODER_OWNERSHIP_PREFIX: &str = "Managed by zg install; managed permissions=";
@@ -83,7 +83,7 @@ impl InstallOutcome {
             write_claude_guidance(
                 path,
                 &format!(
-                    "{GUIDANCE_START}\n## zvec-grep\n\nFollow the connected zvec-grep MCP server instructions and the zvec_grep_search tool description for workspace retrieval, search routing, and index lifecycle.\n{GUIDANCE_END}"
+                    "{GUIDANCE_START}\n## zvec-grep\n\nFollow the connected zvec-grep MCP server instructions and the semantic_search tool description for workspace retrieval, search routing, and index lifecycle.\n{GUIDANCE_END}"
                 ),
             )?;
         }
@@ -1822,14 +1822,14 @@ fn has_grok_permission_table(existing: &str) -> bool {
 }
 
 fn grok_host_notes() -> &'static str {
-    "\n### Grok Build host notes\n- MCP tools are reached through `use_tool` with the catalog names `zvec_grep__zvec_grep_search`, `zvec_grep__zvec_grep_rg`, `zvec_grep__zvec_grep_callers`, and `zvec_grep__zvec_grep_callees`.\n- When `zvec_grep__zvec_grep_search` needs `remote_embedding_authorization`, respond to the elicitation card this host renders natively instead of looking for another approval mechanism.\n- In non-interactive sessions (`grok -p`, pipelines) the card cannot appear: stop and ask the user to run `zg --auth grant \"<absolute-root>\" --capability embedding --scope workspace` with the same absolute root used by the failed search, then retry the original search once. Never grant silently and never request credentials for this.\n"
+    "\n### Grok Build host notes\n- MCP tools are reached through `use_tool` with the catalog names `zvec_grep__semantic_search`, `zvec_grep__zvec_grep_rg`, `zvec_grep__find_callers`, and `zvec_grep__find_callees`.\n- When `zvec_grep__semantic_search` needs `remote_embedding_authorization`, respond to the elicitation card this host renders natively instead of looking for another approval mechanism.\n- In non-interactive sessions (`grok -p`, pipelines) the card cannot appear: stop and ask the user to run `zg --auth grant \"<absolute-root>\" --capability embedding --scope workspace` with the same absolute root used by the failed search, then retry the original search once. Never grant silently and never request credentials for this.\n"
 }
 
 fn guidance_block(prefix: &str, qoder_recovery: bool, host_notes: &str) -> String {
-    let search = format!("{prefix}zvec_grep_search");
+    let search = format!("{prefix}semantic_search");
     let rg = format!("{prefix}zvec_grep_rg");
-    let incoming_calls = format!("{prefix}zvec_grep_callers");
-    let outgoing_calls = format!("{prefix}zvec_grep_callees");
+    let incoming_calls = format!("{prefix}find_callers");
+    let outgoing_calls = format!("{prefix}find_callees");
     let exact =
         format!("`{rg}` when it is listed by the current host; otherwise native Grep or `rg`");
     let recovery = if qoder_recovery {
@@ -2876,10 +2876,10 @@ fn update_qoder_cli(path: &Path, options: &AgentOptions) -> Result<(), InstallEr
         Vec::new()
     };
     for tool in [
-        "zvec_grep_search",
+        "semantic_search",
         "zvec_grep_rg",
-        "zvec_grep_callers",
-        "zvec_grep_callees",
+        "find_callers",
+        "find_callees",
     ] {
         if !always.iter().any(|value| value == tool) {
             always.push(tool.to_owned());
@@ -2991,10 +2991,10 @@ fn qoder_owned_permissions(server: &Value) -> BTreeSet<String> {
     tools
         .split(',')
         .filter_map(|tool| match tool {
-            "zvec_grep_search" => Some(SEARCH_PERMISSION.to_owned()),
+            "semantic_search" => Some(SEARCH_PERMISSION.to_owned()),
             "zvec_grep_rg" => Some(RG_PERMISSION.to_owned()),
-            "zvec_grep_callers" => Some(CALLERS_PERMISSION.to_owned()),
-            "zvec_grep_callees" => Some(CALLEES_PERMISSION.to_owned()),
+            "find_callers" => Some(CALLERS_PERMISSION.to_owned()),
+            "find_callees" => Some(CALLEES_PERMISSION.to_owned()),
             _ => None,
         })
         .collect()
@@ -3002,10 +3002,10 @@ fn qoder_owned_permissions(server: &Value) -> BTreeSet<String> {
 
 fn qoder_description(owned: &BTreeSet<String>) -> String {
     let tools = [
-        (SEARCH_PERMISSION, "zvec_grep_search"),
+        (SEARCH_PERMISSION, "semantic_search"),
         (RG_PERMISSION, "zvec_grep_rg"),
-        (CALLERS_PERMISSION, "zvec_grep_callers"),
-        (CALLEES_PERMISSION, "zvec_grep_callees"),
+        (CALLERS_PERMISSION, "find_callers"),
+        (CALLEES_PERMISSION, "find_callees"),
     ]
     .into_iter()
     .filter(|(permission, _)| owned.contains(*permission))
@@ -3385,9 +3385,9 @@ mod tests {
     fn grok_guidance_includes_host_notes_preamble() {
         let block = guidance_block("zvec_grep__", false, grok_host_notes());
         assert!(block.contains("### Grok Build host notes"));
-        assert!(block.contains("zvec_grep__zvec_grep_search"));
+        assert!(block.contains("zvec_grep__semantic_search"));
         assert!(
-            block.contains("use `zvec_grep__zvec_grep_callers` or `zvec_grep__zvec_grep_callees`")
+            block.contains("use `zvec_grep__find_callers` or `zvec_grep__find_callees`")
         );
         assert!(block.contains("zg --auth grant"));
         assert!(block.contains("Choose the evidence source before the retrieval mode."));

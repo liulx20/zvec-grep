@@ -1,8 +1,9 @@
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::{collections::VecDeque, path::Path, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
 use rmcp::{
     RoleClient, RoleServer,
+    model::{ClientJsonRpcMessage, ClientRequest, ServerJsonRpcMessage, ServerResult},
     transport::{
         Transport,
         async_rw::AsyncRwTransport,
@@ -12,6 +13,7 @@ use rmcp::{
     },
 };
 use tracing::warn;
+use zg_transport_mcp::AGENT_TOOL_NAMES;
 
 use crate::{
     DaemonError, DaemonStatus, ServerConfig, http_client::LoopbackHttpClient, server_status,
@@ -44,7 +46,19 @@ pub async fn run_stdio_bridge(executable: &Path, config: &ServerConfig) -> Resul
         transport_config = transport_config.auth_header(token);
     }
     let upstream = StreamableHttpClientTransport::with_client(LoopbackHttpClient, transport_config);
-    relay(downstream, upstream, &connected, &config.home).await
+    // The stdio process starts inside the client's workspace; the shared daemon
+    // may have been started by a client in a different workspace.
+    let workspace = std::env::current_dir()
+        .ok()
+        .filter(|path| path.join(".zvec-grep/manifest.json").is_file());
+    relay(
+        downstream,
+        upstream,
+        &connected,
+        &config.home,
+        workspace.as_deref().and_then(Path::to_str),
+    )
+    .await
 }
 
 async fn relay<Downstream, Upstream>(
@@ -52,6 +66,7 @@ async fn relay<Downstream, Upstream>(
     mut upstream: Upstream,
     connected: &DaemonStatus,
     home: &Path,
+    workspace: Option<&str>,
 ) -> Result<(), DaemonError>
 where
     Downstream: Transport<RoleServer>,
@@ -71,17 +86,45 @@ where
     let relay_result = loop {
         tokio::select! {
             message = downstream.receive() => {
-                let Some(message) = message else {
+                let Some(mut message) = message else {
                     break Ok(());
                 };
+                if let Some(root) = workspace
+                    && let ClientJsonRpcMessage::Request(request) = &mut message
+                    && let ClientRequest::CallToolRequest(call) = &mut request.request
+                    && AGENT_TOOL_NAMES.contains(&call.params.name.as_ref())
+                {
+                    call.params.arguments.get_or_insert_with(Default::default)
+                        .entry("root").or_insert_with(|| root.into());
+                }
                 upstream_sends.push_back(upstream.send(message).boxed());
             }
             message = upstream.receive() => {
-                let Some(message) = message else {
+                let Some(mut message) = message else {
                     break Err(DaemonError::McpBridge(
                         "daemon MCP transport closed while stdio was connected".to_owned(),
                     ));
                 };
+                if workspace.is_some()
+                    && let ServerJsonRpcMessage::Response(response) = &mut message
+                    && let ServerResult::ListToolsResult(list) = &mut response.result
+                {
+                    if list.tools.len() == AGENT_TOOL_NAMES.len() {
+                        let order = ["semantic_search", "find_callers", "find_callees", "find_definition"];
+                        list.tools.sort_by_key(|tool| order.iter().position(|name| *name == tool.name.as_ref()));
+                    }
+                    for tool in &mut list.tools {
+                        if AGENT_TOOL_NAMES.contains(&tool.name.as_ref()) {
+                            let schema = Arc::make_mut(&mut tool.input_schema);
+                            if let Some(required) = schema.get_mut("required").and_then(serde_json::Value::as_array_mut) {
+                                required.retain(|field| field != "root");
+                            }
+                            if let Some(root) = schema.get_mut("properties").and_then(|props| props.get_mut("root")) {
+                                root["description"] = "Optional absolute workspace root. Omit to use the current indexed repository.".into();
+                            }
+                        }
+                    }
+                }
                 downstream_sends.push_back(downstream.send(message).boxed());
             }
             result = send_next(&mut upstream_sends) => {

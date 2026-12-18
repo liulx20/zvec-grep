@@ -27,9 +27,53 @@ pub(crate) async fn query(
     direction: Direction,
 ) -> EngineResult<RelationshipResult> {
     let (name, scope) = normalize(options)?;
-    let wait = LockWait::new(options.signal.as_ref(), options.lock_timeout_ms)?;
+    let request = options.clone();
+    with_graph(
+        indexing,
+        options.root.as_deref(),
+        read_sessions,
+        LockWait::new(options.signal.as_ref(), options.lock_timeout_ms)?,
+        move |storage| query_symbols(storage, &name, scope.as_deref(), &request, direction),
+    )
+    .await
+}
+
+pub(crate) async fn definition(
+    indexing: &WorkspaceIndexService,
+    options: crate::api::definition::DefinitionOptions,
+    read_sessions: Option<&ReadSessionCache>,
+) -> EngineResult<Vec<crate::api::definition::CallDefinition>> {
+    options.validate()?;
+    let file = options
+        .file
+        .map(crate::domain::SourcePath::new)
+        .transpose()?;
+    let symbol = options.symbol.as_deref().map(str::trim).map(str::to_owned);
+    with_graph(
+        indexing,
+        Some(&options.root),
+        read_sessions,
+        LockWait::new(options.signal.as_ref(), None)?,
+        move |storage| match (file.as_ref(), options.line, symbol.as_deref()) {
+            (Some(path), Some(line), hint) => super::definition::at_line(storage, path, line, hint),
+            (path, None, Some(name)) => super::definition::by_symbol(storage, name, path),
+            _ => Err(EngineError::invalid_argument(
+                "provide symbol or both file and line",
+            )),
+        },
+    )
+    .await
+}
+
+async fn with_graph<T: Send + 'static>(
+    indexing: &WorkspaceIndexService,
+    root: Option<&Path>,
+    read_sessions: Option<&ReadSessionCache>,
+    wait: LockWait<'_>,
+    query: impl Fn(&IndexStore) -> EngineResult<T> + Send + 'static,
+) -> EngineResult<T> {
     wait.check_cancelled()?;
-    let requested = resolve_directory(options.root.as_deref())?;
+    let requested = resolve_directory(root)?;
     let (source_root, layout) = find_nearest_workspace(&requested)?.ok_or_else(missing_index)?;
     let workspace = read_workspace_manifest(&source_root, &layout)?.ok_or_else(missing_index)?;
     if !workspace.index_enabled() {
@@ -57,14 +101,12 @@ pub(crate) async fn query(
         |_| Ok(Some(())),
     )
     .await?;
-    let request = options.clone();
     let read_sessions = read_sessions.cloned();
     // The blocking task owns admission and storage leases. Aborting the async
     // caller must not release them while native reads are still running.
     let result = tokio::task::spawn_blocking(move || {
         let run = |storage: &IndexStore| {
-            query_symbols(storage, &name, scope.as_deref(), &request, direction)
-                .map_err(|error| workspace_error(error, &source_root))
+            query(storage).map_err(|error| workspace_error(error, &source_root))
         };
         let _lock = match source {
             ReadSource::Writer { lease, .. } => return run(&lease.session.storage),

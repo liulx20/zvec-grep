@@ -42,7 +42,7 @@ impl ContinuationState {
             |error: serde_json::Error| rmcp::ErrorData::invalid_params(error.to_string(), None);
         let mapping_error = |message| rmcp::ErrorData::invalid_params(message, None);
         let (targets, allow_fts) = match request.name.as_ref() {
-            "zvec_grep_search" => {
+            "semantic_search" => {
                 let input: crate::SearchInput =
                     serde_json::from_value(arguments.clone()).map_err(parse_error)?;
                 let options = input.into_request().map_err(mapping_error)?;

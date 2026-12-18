@@ -128,6 +128,23 @@ impl Files {
         Ok(!native(self.collection.query(&query), "query native file names")?.is_empty())
     }
 
+    pub(super) fn id_at_path(
+        &self,
+        path: &crate::domain::SourcePath,
+    ) -> EngineResult<Option<FileId>> {
+        let key = path_key(path)?;
+        let mut query = native(SearchQuery::scalar(1), "look up source path")?;
+        native(
+            query.set_filter(&format!("path_key = '{key}'")),
+            "filter exact source path",
+        )?;
+        native(query.set_output_fields(&["file_id"]), "project file ID")?;
+        let docs = native(self.collection.query(&query), "look up source path")?;
+        docs.first()
+            .map(|doc| u32_field(doc, "file_id").map(FileId::new))
+            .transpose()
+    }
+
     pub(super) fn fetch(&self, ids: &[FileId]) -> EngineResult<HashMap<FileId, FileRecord>> {
         let keys = ids.iter().copied().map(file_key).collect::<Vec<_>>();
         fetch_map(&self.collection, &keys)?

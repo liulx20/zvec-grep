@@ -116,6 +116,17 @@ impl ZvecGrep {
             .map_err(|error| error.report_here())
     }
 
+    /// Look up an indexed symbol or resolve calls at a source position, with source previews.
+    pub async fn find_definition(
+        &self,
+        options: api::definition::DefinitionOptions,
+    ) -> EngineResult<Vec<api::definition::CallDefinition>> {
+        self.service
+            .find_definition(options)
+            .await
+            .map_err(|error| error.report_here())
+    }
+
     /// Finds incoming calls for matching symbol definitions in an existing index.
     pub async fn callers(
         &self,

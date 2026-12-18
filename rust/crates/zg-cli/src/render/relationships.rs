@@ -65,6 +65,13 @@ pub fn write_relationships(
                     edge.kind.as_str()
                 )?;
             }
+            if let Some(contract) = &edge.via_interface {
+                writeln!(
+                    writer,
+                    "      possible dispatch via {}",
+                    definition(contract, theme)
+                )?;
+            }
             let path = clean(&output_path(&edge.file_path).display().to_string());
             let location = match (edge.line, edge.column) {
                 (Some(line), Some(column)) => format!("{path}:{line}:{}", column.saturating_add(1)),
@@ -145,6 +152,7 @@ mod tests {
                 truncated: true,
                 edges: vec![
                     RelationshipEdge {
+                        via_interface: None,
                         kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                         direction: Direction::Out,
                         file_path: "main.rs".into(),
@@ -153,6 +161,7 @@ mod tests {
                         column: Some(0),
                     },
                     RelationshipEdge {
+                        via_interface: None,
                         kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                         direction: Direction::Out,
                         file_path: "main.rs".into(),
@@ -161,6 +170,7 @@ mod tests {
                         column: None,
                     },
                     RelationshipEdge {
+                        via_interface: None,
                         kind: zg_engine::api::relationships::GraphEdgeKind::Calls,
                         direction: Direction::Out,
                         file_path: "startup.rs".into(),

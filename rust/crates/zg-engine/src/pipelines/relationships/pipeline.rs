@@ -34,7 +34,7 @@ pub(super) fn normalize(options: &RelationshipOptions) -> EngineResult<(String, 
     Ok(split_symbol(options.symbol.trim()))
 }
 
-fn split_symbol(symbol: &str) -> (String, Option<String>) {
+pub(super) fn split_symbol(symbol: &str) -> (String, Option<String>) {
     let (absolute, path) = symbol
         .strip_prefix("::")
         .map_or((false, symbol), |rest| (true, rest));
@@ -154,7 +154,7 @@ fn collect_relationships(
     })
 }
 
-fn check_cancelled(signal: Option<&CancellationToken>) -> EngineResult<()> {
+pub(super) fn check_cancelled(signal: Option<&CancellationToken>) -> EngineResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
         return Err(EngineError::cancelled("relationship query was cancelled"));
     }
@@ -189,6 +189,46 @@ fn prefer_definitions(definitions: Vec<StoredEntity>) -> Vec<StoredEntity> {
 }
 
 fn collect_match(
+    storage: &ReadView<'_>,
+    stored: &StoredEntity,
+    limit: usize,
+    direction: Direction,
+    kinds: Option<&[GraphEdgeKind]>,
+    signal: Option<&CancellationToken>,
+) -> EngineResult<Option<SymbolRelationships>> {
+    let Some(mut group) = direct_match(storage, stored, limit, direction, kinds, signal)? else {
+        return Ok(None);
+    };
+    if direction != Direction::In || kinds != Some(&[GraphEdgeKind::Calls][..]) || group.truncated {
+        return Ok(Some(group));
+    }
+    for contract in super::java_dispatch::contracts(storage, stored, signal)? {
+        let Some(candidates) =
+            direct_match(storage, &contract, limit + 1, direction, kinds, signal)?
+        else {
+            continue;
+        };
+        for mut edge in candidates.edges {
+            if group.edges.iter().any(|known| {
+                known.file_path == edge.file_path
+                    && known.line == edge.line
+                    && known.column == edge.column
+                    && known.symbol == edge.symbol
+            }) {
+                continue;
+            }
+            if group.edges.len() == limit {
+                group.truncated = true;
+                return Ok(Some(group));
+            }
+            edge.via_interface = Some(candidates.symbol.clone());
+            group.edges.push(edge);
+        }
+    }
+    Ok(Some(group))
+}
+
+fn direct_match(
     storage: &ReadView<'_>,
     stored: &StoredEntity,
     limit: usize,
@@ -251,6 +291,7 @@ fn collect_match(
             .into_iter()
             .zip(targets)
             .map(|((edge, file_path), target)| RelationshipEdge {
+                via_interface: None,
                 kind: edge.kind,
                 direction: if edge.source == edge.target {
                     Direction::Both
@@ -268,7 +309,7 @@ fn collect_match(
     }))
 }
 
-fn describe(stored: &StoredEntity) -> Option<SymbolDefinition> {
+pub(super) fn describe(stored: &StoredEntity) -> Option<SymbolDefinition> {
     let Some(EntityMetadata::Code(metadata)) = stored.entity.metadata() else {
         return None;
     };
@@ -361,7 +402,7 @@ fn suggest_exact_symbols(
     load_symbols(storage, selected)
 }
 
-fn select_symbols(
+pub(super) fn select_symbols(
     storage: &ReadView<'_>,
     name: &str,
     scope: Option<&str>,
@@ -418,7 +459,7 @@ fn select_symbols(
     Ok(selected)
 }
 
-fn load_symbols(
+pub(super) fn load_symbols(
     storage: &ReadView<'_>,
     selected: Vec<(EntityId, FileRecord)>,
 ) -> EngineResult<Vec<StoredEntity>> {
@@ -512,7 +553,7 @@ fn suggestion_rank(query: &str, candidate: &str) -> Option<u8> {
     }
 }
 
-fn get_entities(
+pub(super) fn get_entities(
     storage: &ReadView<'_>,
     ids: &[EntityId],
 ) -> EngineResult<HashMap<EntityId, StoredEntity>> {

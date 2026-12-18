@@ -460,7 +460,7 @@ async fn public_tool_preview_matches_cli_without_changing_retrieval() {
                 requests: Mutex::new(Vec::new()),
             });
             let server = ZvecGrepMcpServer::build_with_index_operations(Arc::new(ZvecGrep::new()), toolset, None, backend.clone());
-            let tool = server.listed_tools().into_iter().find(|tool| tool.name == "zvec_grep_search").expect("search tool");
+            let tool = server.listed_tools().into_iter().find(|tool| tool.name == "semantic_search").expect("search tool");
             assert_eq!(tool.input_schema["properties"]["preview"]["enum"], serde_json::json!(["short", "full"]));
             assert!(!tool.input_schema["required"].as_array().expect("required fields").contains(&serde_json::json!("preview")));
             assert!(tool.description.as_deref().expect("description").contains("preview: \"full\""));
@@ -474,7 +474,7 @@ async fn public_tool_preview_matches_cli_without_changing_retrieval() {
                 for preview in [None, Some("short"), Some("full")] {
                     let mut args = serde_json::json!({"root": std::env::temp_dir(), "fts": "fixture", "autoUpdate": false, "limit": 2});
                     if let Some(preview) = preview { args["preview"] = preview.into(); }
-                    let mut request = CallToolRequestParams::new("zvec_grep_search");
+                    let mut request = CallToolRequestParams::new("semantic_search");
                     request.arguments = args.as_object().cloned();
                     let reply = client.call_tool(request).await.expect("tool result");
                     assert!(!reply.is_error.unwrap_or(false));
@@ -493,7 +493,7 @@ async fn public_tool_preview_matches_cli_without_changing_retrieval() {
             }
             let before = backend.requests.lock().expect("requests").len();
             for preview in ["none", "detail"] {
-                let mut invalid = CallToolRequestParams::new("zvec_grep_search");
+                let mut invalid = CallToolRequestParams::new("semantic_search");
                 invalid.arguments = serde_json::json!({"root": std::env::temp_dir(), "fts": "fixture", "preview": preview}).as_object().cloned();
                 let invalid = client.call_tool(invalid).await;
                 assert!(invalid.is_err() || invalid.expect("error result").is_error == Some(true));

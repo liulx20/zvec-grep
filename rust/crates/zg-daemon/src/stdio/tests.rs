@@ -119,7 +119,7 @@ fn start_relay(
     tokio::spawn(async move {
         let home = tempfile::tempdir().expect("daemon home");
         let connected = status(10, "http://127.0.0.1:7999/mcp");
-        relay(downstream, upstream, &connected, home.path()).await
+        relay(downstream, upstream, &connected, home.path(), None).await
     })
 }
 
@@ -211,7 +211,9 @@ async fn health_probe_timeout_does_not_interrupt_an_inflight_tool() {
     let (downstream, mut client) = transport();
     let (upstream, mut daemon) = transport();
     let task =
-        tokio::spawn(async move { relay(downstream, upstream, &connected, &config.home).await });
+        tokio::spawn(
+            async move { relay(downstream, upstream, &connected, &config.home, None).await },
+        );
     client.send(json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "index", "arguments": {}}
@@ -280,6 +282,37 @@ async fn relay_preserves_initialized_and_response_order() {
         .complete
         .send(Ok(()))
         .expect("complete send");
+    drop(client.incoming);
+    finish_relay(task).await.expect("stdio closes normally");
+}
+
+#[tokio::test]
+async fn stdio_defaults_only_read_queries_to_this_clients_workspace() {
+    let (downstream, mut client) = transport();
+    let (upstream, mut daemon) = transport();
+    let task = tokio::spawn(async move {
+        let home = tempfile::tempdir().expect("daemon home");
+        let connected = status(10, "http://127.0.0.1:7999/mcp");
+        relay(downstream, upstream, &connected, home.path(), Some("/repo")).await
+    });
+    for (name, arguments, expected) in [
+        (
+            "find_callers",
+            json!({"symbol":"f"}),
+            json!({"symbol":"f","root":"/repo"}),
+        ),
+        (
+            "semantic_search",
+            json!({"root":"/other","query":"text"}),
+            json!({"root":"/other","query":"text"}),
+        ),
+        ("zvec_grep_index_drop", json!({}), json!({})),
+    ] {
+        client.send(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
+        let forwarded = daemon.receive().await;
+        assert_eq!(forwarded.message["params"]["arguments"], expected);
+        forwarded.complete.send(Ok(())).expect("forwarded");
+    }
     drop(client.incoming);
     finish_relay(task).await.expect("stdio closes normally");
 }
@@ -379,7 +412,9 @@ async fn unreadable_status_does_not_interrupt_a_live_daemon_relay() {
     let (downstream, mut client) = transport();
     let (upstream, mut daemon) = transport();
     let task =
-        tokio::spawn(async move { relay(downstream, upstream, &connected, &invalid_home).await });
+        tokio::spawn(
+            async move { relay(downstream, upstream, &connected, &invalid_home, None).await },
+        );
     tokio::time::sleep(Duration::from_millis(2200)).await;
     client.send(json!({"jsonrpc":"2.0", "id":1, "method":"ping"}));
     let request = daemon.receive().await;

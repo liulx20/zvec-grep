@@ -95,6 +95,9 @@ pub struct SymbolDefinition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationshipEdge {
+    /// Static interface method through which this site may dispatch to the matched implementation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_interface: Option<SymbolDefinition>,
     pub kind: GraphEdgeKind,
     /// Direction relative to the matched definition; self-loops are `Both`.
     pub direction: Direction,

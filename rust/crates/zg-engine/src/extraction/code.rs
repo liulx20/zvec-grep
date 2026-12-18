@@ -374,8 +374,15 @@ fn walk_entity_node<'tree>(
             None
         };
         scan_call_edges(entity.node, entity_index, source, graph_context, boundary);
+        // A nested C++ class is wrapped in a field_declaration. Start inside
+        // that wrapper so the ownership boundary skips only nested members.
+        let binding_root = if format == FileFormat::Cpp {
+            adapter.enter_scope_node(entity.node)
+        } else {
+            entity.node
+        };
         scan_binding_declarations(
-            entity.node,
+            binding_root,
             entity_index,
             source,
             format,

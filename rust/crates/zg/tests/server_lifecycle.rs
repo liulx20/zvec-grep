@@ -634,9 +634,9 @@ fn server_on_exposes_agent_search_and_relationships_and_off_stops_it() -> Result
         "params": {}
     });
     let response = post_json(port, Some(&session), &list.to_string())?;
-    assert!(response.contains("zvec_grep_search"));
-    assert!(response.contains("\"name\":\"zvec_grep_callers\""));
-    assert!(response.contains("\"name\":\"zvec_grep_callees\""));
+    assert!(response.contains("semantic_search"));
+    assert!(response.contains("\"name\":\"find_callers\""));
+    assert!(response.contains("\"name\":\"find_callees\""));
     assert!(!response.contains("zvec_grep_index"));
     assert!(!response.contains("zvec_grep_rg"));
     assert!(response.contains("\"maximum\":50"));
@@ -646,7 +646,7 @@ fn server_on_exposes_agent_search_and_relationships_and_off_stops_it() -> Result
         "id": 3,
         "method": "tools/call",
         "params": {
-            "name": "zvec_grep_search",
+            "name": "semantic_search",
             "arguments": {
                 "root": home.path(),
                 "query": "daemon lifecycle"
@@ -782,9 +782,9 @@ fn full_toolset_exposes_lifecycle_tools_and_runs_managed_rg() -> Result<(), Box<
     });
     let response = post_json(port, Some(&session), &list.to_string())?;
     for name in [
-        "zvec_grep_callers",
-        "zvec_grep_callees",
-        "zvec_grep_search",
+        "find_callers",
+        "find_callees",
+        "semantic_search",
         "zvec_grep_index",
         "zvec_grep_index_drop",
         "zvec_grep_rg",
@@ -902,7 +902,7 @@ fn full_toolset_exposes_lifecycle_tools_and_runs_managed_rg() -> Result<(), Box<
         "id": 7,
         "method": "tools/call",
         "params": {
-            "name": "zvec_grep_search",
+            "name": "semantic_search",
             "arguments": {
                 "root": workspace.path(),
                 "fts": "resident",
@@ -930,7 +930,7 @@ fn full_toolset_exposes_lifecycle_tools_and_runs_managed_rg() -> Result<(), Box<
     )?;
     let wait_search = json!({
         "jsonrpc": "2.0", "id": 8, "method": "tools/call",
-        "params": { "name": "zvec_grep_search", "arguments": {
+        "params": { "name": "semantic_search", "arguments": {
             "root": workspace.path(), "fts": "freshnessbarrier",
             "autoUpdate": false, "freshness": "wait_for_fresh"
         } }
@@ -960,7 +960,7 @@ fn full_toolset_exposes_lifecycle_tools_and_runs_managed_rg() -> Result<(), Box<
 
     let background_search = json!({
         "jsonrpc": "2.0", "id": 9, "method": "tools/call",
-        "params": { "name": "zvec_grep_search", "arguments": {
+        "params": { "name": "semantic_search", "arguments": {
             "root": workspace.path(), "fts": "freshnessbarrier"
         } }
     });
@@ -1194,7 +1194,7 @@ fn search_uses_workspace_runtime(toolset: &str) -> Result<(), Box<dyn Error>> {
             Some(session),
             &json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "zvec_grep_search", "arguments": {
+                "params": { "name": "semantic_search", "arguments": {
                     "root": root, "fts": query, "freshness": freshness,
                     "autoUpdate": auto_update
                 } }
@@ -1393,7 +1393,7 @@ fn direct_writes_retire_daemon_read_sessions() -> Result<(), Box<dyn Error>> {
             Some(session),
             &json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "zvec_grep_search", "arguments": {
+                "params": { "name": "semantic_search", "arguments": {
                     "root": workspace.path(), "fts": query, "autoUpdate": false
                 } }
             })
@@ -1541,7 +1541,7 @@ fn indexed_fragment_coordinates_survive_direct_server_and_mcp() -> Result<(), Bo
         }
         let reply = bridge.request(&json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": { "name": "zvec_grep_search", "arguments": {
+            "params": { "name": "semantic_search", "arguments": {
                 "root": workspace.path(), "fts": "linenumberprobe", "autoUpdate": false, "preview": preview
             } }
         }))?;
@@ -1637,7 +1637,7 @@ fn stdio_remote_consent(protocol: &str) -> Result<(), Box<dyn Error>> {
     );
     let search = |id| {
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
-            "_meta": metadata, "name": "zvec_grep_search", "arguments": {"root": workspace.path(), "query": "consent", "autoUpdate": false}
+            "_meta": metadata, "name": "semantic_search", "arguments": {"root": workspace.path(), "query": "consent", "autoUpdate": false}
         }})
     };
     let (fts, prompts) = bridge.request_with_consent(&search(4), "fts_only")?;
