@@ -2,6 +2,27 @@
 
 本分支基于 ZG v0.3.1（`40b6005`），配合原版 OCR v1.14.6。OCR 仍注册了 `code_search`。本地 HTTP 网关在请求送到模型前隐藏它，模型直接选择五个独立的 MCP 工具。无需修改 OCR 源码或应用补丁。
 
+## AACR-Bench v2.1 全量实验配置
+
+148 个 PR，纯 OCR 和 OCR + ZG 各跑 3 轮，共 888 场。两组使用相同的评审参数和评分模型。纯 OCR 保留原生工具和提示，ZG 组通过网关替换 `code_search` 并更新工具使用提示，具体流程见下文。
+
+| 配置 | 两组共用的值 |
+|---|---|
+| 评审 | OCR v1.14.6，Qwen3.8-Flash，`--effort low`，默认分组 |
+| 单个 PR 内部并发 | `--concurrency 4`，最多同时处理 4 个评审子任务 |
+| 子任务时间预算 | `--timeout 60`，low 下每个子任务 60 分钟，含模型请求和重试 |
+| 子任务工具调用预算 | `--max-tools 150`，每个子任务最多 150 轮工具调用，一轮可调用多个工具 |
+| 批量评审并发 | 调度器最多同时运行 5 场 PR 评审 |
+| 评分 | Qwen4-Max，每个评分进程设置 `JUDGE_CONCURRENCY=3` |
+
+ZG 组另有最多 4 个 PR 同时准备索引，和评审并行。调度器优先复用通过校验的双版本索引，磁盘空间不足时减少新任务。纯 OCR 无需等待索引。ZG 的 `search_text` 跨文件合计最多返回 100 行匹配，整次回复最多 16,000 个字符。
+
+**复现全量实验的单场参数**时，将 [review.py 中的 OCR 参数](review.py#L179-L186) 从示例默认的 `8 / 30 / 50` 按下列顺序改为 `4 / 60 / 150`。这些参数由脚本传给 OCR，不能直接追加到 `review.py` 命令行。
+
+```text
+--concurrency 4 --timeout 60 --max-tools 150 --effort low
+```
+
 ## 请求经过哪里
 
 1. [review.py](review.py) 为一次评审生成临时的 `~/.opencodereview/config.json`，注册 stdio MCP 服务，并把 OCR 子进程的 `OCR_LLM_URL` 指向本机网关。真实模型密钥只用于请求上游，OCR 拿到临时令牌。
@@ -54,7 +75,7 @@ export OCR_LLM_MODEL=qwen3.8-flash
 python3 examples/ocr/review.py "${args[@]}" > review.json
 ```
 
-OCR 采用 low、并发 8、timeout 30、max-tools 50，保留默认分组。脚本只生成评审 JSON。AACR-Bench v2.1 实验另外使用 Qwen4-Max 评分。此目录不包含评分凭据、模型权重、已建索引或历史评审数据。
+单 PR 示例只生成评审 JSON。要对齐[全量实验配置](#aacr-bench-v21-全量实验配置)，请先按上文调整脚本中的三个参数。批量调度和评分由外部程序执行。此目录不包含评分凭据、模型权重、已建索引或历史评审数据。
 
 ## ZG 源码改动
 
