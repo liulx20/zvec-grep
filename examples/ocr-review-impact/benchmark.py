@@ -1,4 +1,4 @@
-"""Reproduce the six paired AACR-Bench v2.1 reviews. See README.md for setup."""
+"""Run six paired AACR-Bench v2.1 reviews or summarize the historical full benchmark."""
 
 import argparse
 import asyncio
@@ -350,6 +350,58 @@ async def score(work, chosen):
     summary(path)
 
 
+def micro_f1(credited, submitted, covered, references):
+    denominator = credited * references + submitted * covered
+    return 200 * credited * covered / denominator if denominator else 0
+
+
+def history(path):
+    """Recalculate the shared-prefix replays and the older tool runs separately."""
+    batches = {"main": (2, ("ocr", "strict", "graph")), "v1.14.6": (3, ("ocr", "tools"))}
+    with path.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    refs = {r["pr"]: int(r["references"]) for r in rows}
+    check(len(refs) == 148 and sum(refs.values()) == 863, "Expected 148 PRs and 863 references")
+    expected = {
+        (version, arm, str(i), pr)
+        for version, (n, arms) in batches.items()
+        for arm in arms
+        for i in range(1, n + 1)
+        for pr in refs
+    }
+    for r in rows:
+        key = (r["ocr"], r["policy"], r["round"], r["pr"])
+        check(key in expected, f"Unexpected or duplicate result: {key}")
+        expected.remove(key)
+        check(int(r["references"]) == refs[r["pr"]], f"Inconsistent references: {key}")
+        check(0 <= int(r["cache_read"]) <= int(r["tokens"]), f"Invalid cache count: {key}")
+    check(not expected, f"Missing {len(expected)} historical results")
+
+    print(
+        "OCR      round  arm        F1     comments   coverage   stopped       tokens    change   non-cache    change"
+    )
+    for version, (n, arms) in batches.items():
+        for i in [*range(1, n + 1), "all"]:
+            batch = [r for r in rows if r["ocr"] == version and (i == "all" or r["round"] == str(i))]
+            for arm in arms:
+                group = [r for r in batch if r["policy"] == arm]
+
+                def total(field, items=group):
+                    return sum(int(r[field]) for r in items)
+
+                a, b, c, d = map(total, ("credited", "submitted", "covered", "references"))
+                tokens = total("tokens")
+                uncached = tokens - total("cache_read")
+                if arm == "ocr":
+                    base, base_uncached = tokens, uncached
+                stopped = total("stopped_groups") if version == "main" else "-"
+                print(
+                    f"{version:8} {i!s:5} {arm:6} {micro_f1(a, b, c, d):6.2f}% "
+                    f"{a:4}/{b:<4} {c:5}/{d:<4} {stopped:7} {tokens:12,} {tokens / base - 1:+9.2%} "
+                    f"{uncached:11,} {uncached / base_uncached - 1:+9.2%}"
+                )
+
+
 def summary(path):
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f))
@@ -365,7 +417,7 @@ def summary(path):
                 return sum(int(r[key]) for r in items)
 
             a, b, c, d = map(total, ("credited", "submitted", "covered", "references"))
-            f1 = 200 * a * c / (a * d + b * c) if a * c else 0
+            f1 = micro_f1(a, b, c, d)
             switched = sum(int(r["stopped"]) > 0 for r in group)
             print(
                 f"{model:15} {arm:4} {f1:7.2f}% {total('tokens'):10,} "
@@ -378,6 +430,8 @@ def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
     stages = cli.add_subparsers(dest="stage", required=True)
+    historical = stages.add_parser("history", help="Summarize the 148 PRs offline")
+    historical.add_argument("--csv", type=Path, default=HERE / "full-results.csv")
     for stage in ("prepare", "review", "score", "summary"):
         sub = stages.add_parser(stage)
         if stage == "summary":
@@ -392,6 +446,8 @@ def main():
             sub.add_argument("--ocr", type=Path, required=True)
             sub.add_argument("--jobs", type=int, default=4, choices=range(1, 7))
     args = cli.parse_args()
+    if args.stage == "history":
+        return history(args.csv)
     if args.stage == "summary":
         return summary(args.csv)
     args.work = args.work.resolve()
