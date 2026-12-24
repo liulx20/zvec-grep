@@ -33,6 +33,8 @@
 将 ripgrep、BM25 与向量检索统一在一个本地优先的检索入口中。
 既可以由人在终端中搜索，也可以让 Agent 根据问题选择合适的本地检索方式。
 
+**[ZG 辅助 OCR 判断何时结束查码](./examples/ocr-review-impact/README.md)** · 本分支包含 ZG 原生接口、OCR 补丁、双模型实验结果与复现步骤。
+
 <a id="tour"></a>
 
 ## 🎬 功能演示

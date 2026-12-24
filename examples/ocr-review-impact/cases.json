@@ -1,0 +1,83 @@
+[
+  {
+    "repo": "gofr-dev/gofr",
+    "pr": 1617,
+    "instance_id": "gofr-dev__gofr@49ab394",
+    "base": "ba0316277a22f508ed645951705f53d151552916",
+    "head": "49ab39432cf4892ee84569099b8065dfe45fae92",
+    "merge_base": "4d679f47e1525868cfeee249f981b18f054a1824",
+    "files": [
+      "pkg/gofr/datasource/pubsub/nats/client.go",
+      "pkg/gofr/datasource/pubsub/nats/connection_manager.go"
+    ],
+    "references": 5
+  },
+  {
+    "repo": "infiniflow/ragflow",
+    "pr": 6691,
+    "instance_id": "infiniflow__ragflow@a63caa1",
+    "base": "0a42e5777eb966b26aaf8f2a7d593ae99a4aa87a",
+    "head": "a63caa1087852ada98964678be26b7c4d8363af6",
+    "merge_base": "e2b66628f4728aeda0c1db5aa8e75d5d6729f3db",
+    "files": [
+      "graphrag/entity_resolution.py",
+      "graphrag/general/extractor.py",
+      "graphrag/utils.py"
+    ],
+    "references": 4
+  },
+  {
+    "repo": "langflow-ai/langflow",
+    "pr": 5896,
+    "instance_id": "langflow-ai__langflow@9513d15",
+    "base": "d035e41e631f0da97bdc0e93e7afdae78d5e94da",
+    "head": "9513d152197e5336fbc00eb6b891f1ffb25ad62d",
+    "merge_base": "22e24fa718a511e657c7c120721fa129f3c3b677",
+    "files": [
+      "src/backend/base/langflow/graph/vertex/base.py",
+      "src/backend/base/langflow/graph/vertex/vertex_types.py"
+    ],
+    "references": 4
+  },
+  {
+    "repo": "google-gemini/gemini-cli",
+    "pr": 4828,
+    "instance_id": "google-gemini__gemini-cli@77ea28a",
+    "base": "de968877895a8ae5f0edb83a43b37fa190cc8ec9",
+    "head": "77ea28a234023019ddda3f4a5f7a81b3514d3eb8",
+    "merge_base": "273e74c09da89492d16fc076cfbff4d043eafa4c",
+    "files": [
+      "packages/cli/src/services/BuiltinCommandLoader.ts",
+      "packages/cli/src/ui/commands/mcpCommand.ts",
+      "packages/cli/src/ui/commands/promptCommands.ts",
+      "packages/core/src/tools/mcp-client.ts"
+    ],
+    "references": 18
+  },
+  {
+    "repo": "comfyanonymous/ComfyUI",
+    "pr": 6542,
+    "instance_id": "comfyanonymous__ComfyUI@b55c224",
+    "base": "832e3f5ca3c357e527fdf811502357bd2798425e",
+    "head": "b55c2247654476fbc744e572ba7a834fd9378745",
+    "merge_base": "fca304debf5a4e6c71f8def10ac41cf69519fde3",
+    "files": [
+      "comfy/clip_model.py",
+      "comfy/ldm/flux/math.py",
+      "comfy/model_management.py"
+    ],
+    "references": 2
+  },
+  {
+    "repo": "browser-use/browser-use",
+    "pr": 3172,
+    "instance_id": "browser-use__browser-use@72f1585",
+    "base": "e85a547378b236c9788802d28e816f10940a7e53",
+    "head": "72f1585f9add5b72e829eaee3b5bff684e0b08d3",
+    "merge_base": "e85a547378b236c9788802d28e816f10940a7e53",
+    "files": [
+      "browser_use/llm/google/chat.py"
+    ],
+    "references": 2
+  }
+]

@@ -34,6 +34,8 @@ unifies ripgrep, BM25, and vector search behind
 one local-first interface. Use it directly from the
 terminal, or let your agent use it for you.
 
+**[OCR review impact experiment](./examples/ocr-review-impact/README.md)** · This branch uses the ZG call graph to check which code the reviewer has already seen. The guide includes the OCR patch, paired Qwen results, and reproduction steps.
+
 <a id="tour"></a>
 
 ## 🎬 See it in action

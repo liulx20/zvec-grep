@@ -1,0 +1,2 @@
+# A context line in a unified diff starts with a literal space, including for Go tabs.
+*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

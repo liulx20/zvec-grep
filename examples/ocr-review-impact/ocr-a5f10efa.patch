@@ -1,0 +1,730 @@
+diff --git a/cmd/opencodereview/flags_test.go b/cmd/opencodereview/flags_test.go
+index 1aca9c5..bfbf6a6 100644
+--- a/cmd/opencodereview/flags_test.go
++++ b/cmd/opencodereview/flags_test.go
+@@ -24,6 +24,31 @@ func TestParseReviewFlagsBackgroundFile(t *testing.T) {
+ 	}
+ }
+ 
++func TestParseReviewFlagsZGReviewImpact(t *testing.T) {
++	for _, tc := range []struct {
++		args []string
++		want string
++	}{
++		{[]string{}, ""},
++		{[]string{"--zg-review-impact", "/path with spaces/zg"}, "/path with spaces/zg"},
++		{[]string{"--zg-review-impact=zg", "--effort", "low"}, "zg"},
++	} {
++		opts, err := parseReviewFlags(tc.args)
++		if err != nil {
++			t.Fatalf("parseReviewFlags(%q): %v", tc.args, err)
++		}
++		if opts.zgReviewImpact != tc.want {
++			t.Errorf("parseReviewFlags(%q): zgReviewImpact = %q, want %q", tc.args, opts.zgReviewImpact, tc.want)
++		}
++	}
++	if _, err := parseReviewFlags([]string{"--zg-review-impact"}); err == nil {
++		t.Error("expected a missing executable argument error")
++	}
++	if _, err := parseScanFlags([]string{"--zg-review-impact", "zg"}); err == nil {
++		t.Error("scan accepted a review-only option")
++	}
++}
++
+ func TestParseReviewFlagsModelOverride(t *testing.T) {
+ 	opts, err := parseReviewFlags([]string{"--model", "claude-opus-4-6"})
+ 	if err != nil {
+diff --git a/cmd/opencodereview/review_cmd.go b/cmd/opencodereview/review_cmd.go
+index 3a23944..d33fd01 100644
+--- a/cmd/opencodereview/review_cmd.go
++++ b/cmd/opencodereview/review_cmd.go
+@@ -54,6 +54,7 @@ type reviewOptions struct {
+ 	maxTokensBudget         int
+ 	effort                  string
+ 	plan                    bool
++	zgReviewImpact          string
+ 	noFilter                bool
+ 	preview                 bool
+ 	analysis                bool
+@@ -268,6 +269,7 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
+ 		Tools:                 tools,
+ 		PlanToolDefs:          planToolDefs,
+ 		MainToolDefs:          mainToolDefs,
++		ZGReviewImpact:        opts.zgReviewImpact,
+ 		CommentCollector:      rt.Collector,
+ 		CommentWorkerPool:     agent.NewCommentWorkerPool(opts.concurrency),
+ 		MaxConcurrency:        opts.concurrency,
+@@ -493,15 +495,16 @@ func validateResumeIdentity(ctx context.Context, cc *commonContext, opts reviewO
+ 		return nil
+ 	}
+ 	args := agent.Args{
+-		RepoDir:    cc.RepoDir,
+-		From:       opts.from,
+-		To:         opts.to,
+-		Commit:     opts.commit,
+-		ReviewMode: reviewModeFromOptions(opts),
+-		Template:   *cc.Template,
+-		SystemRule: cc.Resolver,
+-		FileFilter: cc.FileFilter,
+-		GitRunner:  cc.GitRunner,
++		RepoDir:        cc.RepoDir,
++		From:           opts.from,
++		To:             opts.to,
++		Commit:         opts.commit,
++		ReviewMode:     reviewModeFromOptions(opts),
++		Template:       *cc.Template,
++		SystemRule:     cc.Resolver,
++		FileFilter:     cc.FileFilter,
++		GitRunner:      cc.GitRunner,
++		ZGReviewImpact: opts.zgReviewImpact,
+ 	}
+ 	if setup != nil {
+ 		args.SealedInput, args.WorkspaceSnapshot = setup.resolution, setup.snapshot
+diff --git a/cmd/opencodereview/review_resume_more_test.go b/cmd/opencodereview/review_resume_more_test.go
+index fa1cc87..9d2cddd 100644
+--- a/cmd/opencodereview/review_resume_more_test.go
++++ b/cmd/opencodereview/review_resume_more_test.go
+@@ -285,6 +285,20 @@ func TestValidateResumeIdentity(t *testing.T) {
+ 		}
+ 	})
+ 
++	t.Run("changing the ZG policy is rejected before creating a session", func(t *testing.T) {
++		before := countSessionFiles(t, repoDir)
++		changed := opts
++		changed.zgReviewImpact = "zg"
++		rt := &llmRuntime{Provider: "anthropic", Model: "claude"}
++		err := validateResumeIdentity(t.Context(), cc, changed, rt, state, nil)
++		if err == nil || !strings.Contains(err.Error(), "--zg-review-impact policy changed") {
++			t.Fatalf("expected policy rejection, got: %v", err)
++		}
++		if countSessionFiles(t, repoDir) != before {
++			t.Fatal("policy rejection created a session")
++		}
++	})
++
+ 	t.Run("nil state is a non-resume run", func(t *testing.T) {
+ 		rt := &llmRuntime{Provider: "anthropic", Model: "claude"}
+ 		if err := validateResumeIdentity(context.Background(), cc, opts, rt, nil, nil); err != nil {
+diff --git a/cmd/opencodereview/shared_flags.go b/cmd/opencodereview/shared_flags.go
+index d3bc0ef..8876005 100644
+--- a/cmd/opencodereview/shared_flags.go
++++ b/cmd/opencodereview/shared_flags.go
+@@ -237,6 +237,7 @@ func registerReviewFlags(cmd *cobra.Command, opts *reviewOptions) {
+ 	cmd.Flags().StringVar(&opts.effort, "effort", "", "review effort preset: low | medium | high (\"\" = configured or default medium)")
+ 	cmd.RegisterFlagCompletionFunc("effort", completeEnum(template.EffortNames()...))
+ 	cmd.Flags().BoolVar(&opts.plan, "plan", false, "allow review planning when needed; OCR may skip it for some groups")
++	cmd.Flags().StringVar(&opts.zgReviewImpact, "zg-review-impact", "", "path to the zg executable for checking whether cross-file evidence is sufficient to finish a review subtask (default: disabled)")
+ 	cmd.Flags().BoolVar(&opts.noFilter, "no-filter", false, "keep all review comments without LLM post-filtering")
+ 	cmd.Flags().IntVar(&opts.analysisMaxTokensBudget, "analysis-max-tokens-budget", 0, "cap total input and output tokens for Analysis only (0 = unlimited)")
+ 	cmd.Flags().BoolVar(&opts.analysis, "analysis", false, "include Behavior, Impact, and maintainer decisions (workspace snapshot, commit, or range; text/json); incomplete Analysis warns without changing the Review exit status")
+diff --git a/internal/agent/agent.go b/internal/agent/agent.go
+index 1954952..58a56c6 100644
+--- a/internal/agent/agent.go
++++ b/internal/agent/agent.go
+@@ -94,6 +94,9 @@ type Args struct {
+ 
+ 	MainToolDefs []llm.ToolDef
+ 
++	// ZGReviewImpact names the zg executable. An empty value disables the policy.
++	ZGReviewImpact string
++
+ 	// CommentWorkerPool — separate goroutine pool for running asynchronous
+ 	// comment post-processing tasks (tracking, re-tracking, reflection,
+ 	// suggestion validation). It executes the CODE_COMMENT tool off the
+@@ -1010,6 +1013,7 @@ func (a *Agent) initManifest() {
+ 		MaxToolRequestTimes:   a.args.Template.MaxToolRequestTimes,
+ 		RuleConfigSHA256:      a.ruleConfigSHA256(),
+ 		RuntimeConfigSHA256:   a.runtimeConfigSHA256(),
++		ZGReviewImpactPolicy:  a.zgReviewImpactPolicy(),
+ 	})
+ }
+ 
+@@ -1619,7 +1623,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
+ 			defer mainSpan.End()
+ 			telemetry.SetAttr(mainSpan, "group.label", groupKey)
+ 			telemetry.SetAttr(mainSpan, "round", round)
+-			completed, stop, err := a.runner.RunMainTask(ctx, messages, groupKey)
++			completed, stop, err := a.runner.RunMainTaskWithCheck(ctx, messages, groupKey, a.impactCheck(g.Diffs))
+ 			if err != nil {
+ 				mainSpan.SetStatus(codes.Error, err.Error())
+ 				mainSpan.RecordError(err)
+diff --git a/internal/agent/identity.go b/internal/agent/identity.go
+index bbcb62a..b080f9e 100644
+--- a/internal/agent/identity.go
++++ b/internal/agent/identity.go
+@@ -122,6 +122,15 @@ func resolveCommitHead(ctx context.Context, args Args, ref string) (string, erro
+ 	return head, nil
+ }
+ 
++// Bump the policy version when the evidence or stopping rules change. The
++// executable path is local to this machine and must not enter the manifest.
++func (a *Agent) zgReviewImpactPolicy() string {
++	if a.args.ZGReviewImpact == "" {
++		return ""
++	}
++	return "zg-review-impact/v1"
++}
++
+ // runIdentity reads the identity off the agent's current selection.
+ //
+ // It is only meaningful once the selection is final: sourceArtifactSHA256 hashes
+@@ -135,6 +144,7 @@ func (a *Agent) runIdentity() session.RunIdentity {
+ 		ResolvedHead:         a.inputResolution.ResolvedHead,
+ 		SourceArtifactSHA256: a.sourceArtifactSHA256(),
+ 		RuleConfigSHA256:     a.ruleConfigSHA256(),
++		ZGReviewImpactPolicy: a.zgReviewImpactPolicy(),
+ 	}
+ 	if raw := a.repoRemoteIdentity; raw != "" {
+ 		sum := sha256.Sum256([]byte(raw))
+diff --git a/internal/agent/manifest_integration_test.go b/internal/agent/manifest_integration_test.go
+index b9b6975..3f1a059 100644
+--- a/internal/agent/manifest_integration_test.go
++++ b/internal/agent/manifest_integration_test.go
+@@ -5,6 +5,7 @@ package agent
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"os"
+@@ -143,6 +144,39 @@ func seedParentManifest(t *testing.T, a *Agent, fingerprints ...string) {
+ 	}
+ }
+ 
++func TestZGReviewImpactPolicyIdentity(t *testing.T) {
++	setTestHome(t, t.TempDir())
++	run := func(path string) session.ManifestExecution {
++		t.Helper()
++		a := New(Args{RepoDir: t.TempDir(), From: "main", To: "feature", ZGReviewImpact: path})
++		execution := finishManifestFlow(t, a).Execution
++		if execution.ZGReviewImpactPolicy != a.runIdentity().ZGReviewImpactPolicy {
++			t.Fatal("manifest and resume identities disagree on the ZG policy")
++		}
++		raw, err := json.Marshal(execution)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if path == "" {
++			if strings.Contains(string(raw), "zg_review_impact_policy") {
++				t.Fatalf("baseline must omit the policy: %s", raw)
++			}
++		} else if !strings.Contains(string(raw), `"zg_review_impact_policy":"zg-review-impact/v1"`) || strings.Contains(string(raw), path) {
++			t.Fatalf("execution must record only the versioned policy: %s", raw)
++		}
++		return execution
++	}
++	baseline := run("")
++	enabled := run("/private/first/zg")
++	if enabled != run("/private/second/zg") {
++		t.Fatal("moving the executable changed the review identity")
++	}
++	enabled.ZGReviewImpactPolicy = ""
++	if enabled != baseline {
++		t.Fatal("enabling ZG changed unrelated execution fields or hashes")
++	}
++}
++
+ func finishManifestFlow(t *testing.T, a *Agent) *session.RunManifest {
+ 	t.Helper()
+ 	if err := a.finalizeManifest(); err != nil {
+diff --git a/internal/llmloop/loop.go b/internal/llmloop/loop.go
+index 3d4f056..ab4e4b0 100644
+--- a/internal/llmloop/loop.go
++++ b/internal/llmloop/loop.go
+@@ -290,11 +290,14 @@ func (s MainLoopStop) Reason() string {
+ }
+ 
+ func (r *Runner) Run(ctx context.Context, messages []llm.Message, taskKey string) (RunResult, error) {
+-	completed, stop, err := r.runMainTask(ctx, messages, taskKey)
++	completed, stop, err := r.RunWithEvidenceCheck(ctx, messages, taskKey, nil)
+ 	return RunResult{Completed: completed, StopReason: stop}, err
+ }
+ 
+-func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKey string) (bool, MainLoopStop, error) {
++// EvidenceCheck may restrict a single review conversation to submission tools.
++type EvidenceCheck func(context.Context, []llm.Message) bool
++
++func (r *Runner) RunWithEvidenceCheck(ctx context.Context, messages []llm.Message, taskKey string, check EvidenceCheck) (bool, MainLoopStop, error) {
+ 	// Every round of this loop re-sends the growing conversation, so each
+ 	// request is a prefix extension of the previous one — exactly what
+ 	// provider prompt caches reuse. Scope the affinity key to this subtask's
+@@ -303,6 +306,7 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
+ 		llm.SessionTaskKey(r.deps.Session.SessionID, string(r.task.MainTaskType), taskKey))
+ 
+ 	toolReqCount := r.task.MaxRounds
++	tools := r.task.ToolDefs
+ 	isReview := r.task.MainTaskType == session.MainTask && r.deps.Session.ReviewMode != session.ReviewModeFullScan
+ 	codeSearchRounds := 0
+ 	const maxConsecutiveEmptyRounds = 3
+@@ -349,7 +353,7 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
+ 		request := llm.ChatRequest{
+ 			Model:     r.deps.Model,
+ 			Messages:  messages,
+-			Tools:     r.task.ToolDefs,
++			Tools:     tools,
+ 			MaxTokens: r.task.MaxCompletionTokens,
+ 			SessionID: sessionID,
+ 		}
+@@ -463,6 +467,14 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
+ 			stop = nextStop
+ 			break
+ 		}
++		// Run once, after all replies to the second turn. Keep the original
++		// transcript and budget. Other groups share the runner and tool registry.
++		if isReview && check != nil && toolReqCount == r.task.MaxRounds-2 && toolReqCount > 0 &&
++			len(r.task.Grace.Tools) == 2 && hasValidResult && check(ctx, messages) {
++			tools = r.task.Grace.Tools
++			messages = append(messages, llm.NewTextMessage("user",
++				"Finish the review using the evidence already shown. Submit confirmed findings with code_comment, then call task_done. If there are no confirmed findings, call task_done directly. No further lookups are available."))
++		}
+ 		for _, result := range results {
+ 			if !isReview || result.Name != tool.CodeSearch.Name() || result.Result == tool.NotAvailableMsg {
+ 				continue
+diff --git a/internal/llmloop/task_test.go b/internal/llmloop/task_test.go
+index d49fbfc..cd10d9e 100644
+--- a/internal/llmloop/task_test.go
++++ b/internal/llmloop/task_test.go
+@@ -368,3 +368,51 @@ func TestTaskMainCannotUseGraceOnlyTool(t *testing.T) {
+ 		t.Fatalf("Run=%+v, err=%v, executions=%d, requests=%d", result, err, executions, requests)
+ 	}
+ }
++
++func TestEvidenceCheckIsLocalToOneConversation(t *testing.T) {
++	task := testTask()
++	task.Grace.Tools = append(task.Grace.Tools, llm.ToolDef{Type: "function", Function: llm.FunctionDef{Name: "code_comment"}})
++	task.ToolDefs = append(task.ToolDefs, task.Grace.Tools[1])
++	var requests []llm.ChatRequest
++	client := taskClient(func(_ context.Context, req llm.ChatRequest) (*llm.ChatResponse, error) {
++		requests = append(requests, req)
++		if len(requests) <= 3 {
++			resp := testTaskResponse("read_test_data", "{}")
++			if len(requests) == 1 {
++				call := resp.Choices[0].Message.ToolCalls[0]
++				call.ID = "second"
++				resp.Choices[0].Message.ToolCalls = append(resp.Choices[0].Message.ToolCalls, call)
++			}
++			return resp, nil
++		}
++		return testTaskResponse("submit_test_result", `{"value":42}`), nil
++	})
++	runner := NewRunner(Deps{LLMClient: client, Session: session.New(t.TempDir(), "main", "fake", session.SessionOptions{})}, task)
++	for _, restrict := range []bool{true, false} {
++		requests = nil
++		checked := 0
++		done, stop, err := runner.RunWithEvidenceCheck(t.Context(), taskMessages(), "file", func(_ context.Context, ms []llm.Message) bool {
++			checked++
++			if len(ms) != 7 || ms[6].Role != "tool" || ms[6].ExtractText() != "42" {
++				t.Fatal("must wait for the complete second batch")
++			}
++			return restrict
++		})
++		if err != nil || !done || stop != StopNone || checked != 1 || len(requests) != 4 {
++			t.Fatalf("done=%v stop=%v err=%v checked=%d requests=%d", done, stop, err, checked, len(requests))
++		}
++		for i, req := range requests {
++			want := task.ToolDefs
++			if restrict && i >= 2 {
++				want = task.Grace.Tools
++			}
++			if !reflect.DeepEqual(req.Tools, want) {
++				t.Fatalf("wrong tools on turn %d", i+1)
++			}
++		}
++		ms := requests[3].Messages
++		if (ms[len(ms)-1].ExtractText() == tool.NotAvailableMsg) != restrict {
++			t.Fatal("tool execution must follow the current conversation's definitions")
++		}
++	}
++}
+diff --git a/internal/reviewtask/task.go b/internal/reviewtask/task.go
+index d33e8ad..a3ee9d3 100644
+--- a/internal/reviewtask/task.go
++++ b/internal/reviewtask/task.go
+@@ -116,11 +116,15 @@ func NewRunner(deps Deps) *Runner {
+ }
+ 
+ func (r *Runner) RunMainTask(ctx context.Context, messages []llm.Message, taskKey string) (bool, llmloop.MainLoopStop, error) {
+-	result, err := r.Run(ctx, messages, taskKey)
+-	if result.StopReason == llmloop.StopMaxRounds || result.StopReason == llmloop.StopTokenBudget {
+-		r.recordGraceRoundLimit(taskKey, result.StopReason, result.Completed)
++	return r.RunMainTaskWithCheck(ctx, messages, taskKey, nil)
++}
++
++func (r *Runner) RunMainTaskWithCheck(ctx context.Context, messages []llm.Message, taskKey string, check llmloop.EvidenceCheck) (bool, llmloop.MainLoopStop, error) {
++	completed, stop, err := r.RunWithEvidenceCheck(ctx, messages, taskKey, check)
++	if stop == llmloop.StopMaxRounds || stop == llmloop.StopTokenBudget {
++		r.recordGraceRoundLimit(taskKey, stop, completed)
+ 	}
+-	return result.Completed, result.StopReason, err
++	return completed, stop, err
+ }
+ 
+ // CollectPendingComments awaits any async comment-processing workers and
+diff --git a/internal/session/manifest.go b/internal/session/manifest.go
+index 5514ce1..74e10b2 100644
+--- a/internal/session/manifest.go
++++ b/internal/session/manifest.go
+@@ -284,6 +284,7 @@ type ManifestExecution struct {
+ 	MaxToolRequestTimes   int    `json:"max_tool_request_times,omitempty"`
+ 	RuleConfigSHA256      string `json:"rule_config_sha256,omitempty"`
+ 	RuntimeConfigSHA256   string `json:"runtime_config_sha256,omitempty"`
++	ZGReviewImpactPolicy  string `json:"zg_review_impact_policy,omitempty"`
+ }
+ 
+ // RunManifest is the immutable, versioned coverage snapshot of a single run.
+diff --git a/internal/session/resume_identity.go b/internal/session/resume_identity.go
+index 63c3ff1..8976bbe 100644
+--- a/internal/session/resume_identity.go
++++ b/internal/session/resume_identity.go
+@@ -15,6 +15,7 @@ type RunIdentity struct {
+ 	ResolvedHead         string
+ 	SourceArtifactSHA256 string // manifest input.source_artifact_sha256
+ 	RuleConfigSHA256     string // manifest execution.rule_config_sha256
++	ZGReviewImpactPolicy string // manifest execution.zg_review_impact_policy
+ 	RepositorySHA256     string // manifest repository.identity_sha256; empty when the repo has no remote
+ }
+ 
+@@ -74,6 +75,9 @@ func (s *ResumeState) ValidateResume(req ResumeRequest) error {
+ 	}
+ 
+ 	m := s.Manifest
++	if m.Execution.ZGReviewImpactPolicy != identity.ZGReviewImpactPolicy {
++		return fmt.Errorf("resume rejected: --zg-review-impact policy changed since session %q; %s", s.SessionID, resumeHint)
++	}
+ 	providerChanged := m.Execution.Provider != req.Provider
+ 	if providerChanged && !req.ProviderExplicit {
+ 		return fmt.Errorf("resume rejected: provider changed from %q to %q without being asked for; %s to resume across providers on purpose", m.Execution.Provider, req.Provider, explicitFlagHint("--provider", req.Provider))
+diff --git a/internal/session/resume_identity_test.go b/internal/session/resume_identity_test.go
+index 8f7a1be..13ee147 100644
+--- a/internal/session/resume_identity_test.go
++++ b/internal/session/resume_identity_test.go
+@@ -79,6 +79,27 @@ func TestValidateResume(t *testing.T) {
+ 		{
+ 			name: "identical input, provider and model is accepted",
+ 		},
++		{
++			name:   "same ZG review policy is accepted",
++			parent: func(m *RunManifest) { m.Execution.ZGReviewImpactPolicy = "zg-review-impact/v1" },
++			req:    func(r *ResumeRequest) { r.Identity.ZGReviewImpactPolicy = "zg-review-impact/v1" },
++		},
++		{
++			name:    "cannot enable ZG for a baseline checkpoint",
++			req:     func(r *ResumeRequest) { r.Identity.ZGReviewImpactPolicy = "zg-review-impact/v1" },
++			wantErr: "--zg-review-impact policy changed",
++		},
++		{
++			name:    "cannot reuse a ZG checkpoint without ZG",
++			parent:  func(m *RunManifest) { m.Execution.ZGReviewImpactPolicy = "zg-review-impact/v1" },
++			wantErr: "--zg-review-impact policy changed",
++		},
++		{
++			name:    "different ZG review policy versions are rejected",
++			parent:  func(m *RunManifest) { m.Execution.ZGReviewImpactPolicy = "zg-review-impact/v1" },
++			req:     func(r *ResumeRequest) { r.Identity.ZGReviewImpactPolicy = "zg-review-impact/v2" },
++			wantErr: "--zg-review-impact policy changed",
++		},
+ 		{
+ 			name: "workspace input with identical worktree identity is accepted",
+ 			parent: func(m *RunManifest) {
+diff --git a/internal/agent/impact.go b/internal/agent/impact.go
+new file mode 100644
+index 0000000..e52e54e
+--- /dev/null
++++ b/internal/agent/impact.go
+@@ -0,0 +1,167 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright 2026 alibaba/open-code-review Contributors
++
++package agent
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"os"
++	"os/exec"
++	"strconv"
++	"strings"
++	"time"
++
++	"github.com/alibaba/open-code-review/internal/llm"
++	"github.com/alibaba/open-code-review/internal/llmloop"
++	"github.com/alibaba/open-code-review/internal/model"
++	"github.com/alibaba/open-code-review/internal/stdout"
++	"github.com/alibaba/open-code-review/internal/tool"
++)
++
++type impactRequest struct {
++	Files []string          `json:"files"`
++	Diffs map[string]string `json:"diffs"`
++	Seen  [][3]any          `json:"seen,omitempty"`
++}
++
++func (a *Agent) impactCheck(group []model.Diff) llmloop.EvidenceCheck {
++	if a.args.ZGReviewImpact == "" || len(a.diffs) < 2 {
++		return nil
++	}
++	return func(ctx context.Context, messages []llm.Message) bool {
++		req, ok := a.impactRequest(group, messages)
++		if !ok {
++			return false
++		}
++		status, covered := queryImpact(ctx, a.args.ZGReviewImpact, a.args.RepoDir, req)
++		fmt.Fprintf(stdout.Writer(), "[ocr] ZG review impact for %q: %s (submission only: %t)\n", fileGroupKey(group), status, covered)
++		return covered
++	}
++}
++
++func (a *Agent) impactRequest(group []model.Diff, messages []llm.Message) (impactRequest, bool) {
++	req := impactRequest{Diffs: make(map[string]string)}
++	if len(messages) < 6 || messages[0].Role != "system" || messages[1].Role != "user" ||
++		!strings.Contains(messages[1].ExtractText(), buildConcatenatedDiffs(group)) {
++		return req, false
++	}
++	for _, d := range group {
++		if d.IsDeleted || d.IsBinary || d.Diff == "" {
++			return req, false
++		}
++		req.Diffs[d.NewPath] = d.Diff
++	}
++	if !collectSeen(&req, messages[2:]) {
++		return req, false
++	}
++
++	// A range review may target a different commit than the checkout indexed by zg.
++	root, err := os.OpenRoot(a.args.RepoDir)
++	if err != nil {
++		return req, false
++	}
++	defer root.Close()
++	for _, d := range a.diffs {
++		if d.IsDeleted || d.IsBinary {
++			continue
++		}
++		info, err := root.Lstat(d.NewPath)
++		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(d.NewFileContent)) || info.Size() > 2_000_000 {
++			return req, false
++		}
++		data, err := root.ReadFile(d.NewPath)
++		if err != nil || string(data) != d.NewFileContent {
++			return req, false
++		}
++		req.Files = append(req.Files, d.NewPath)
++	}
++	return req, len(req.Files) > 1
++}
++
++// Only intact lookup turns count. Never treat assistant text or a compression
++// summary as code returned by a tool.
++func collectSeen(req *impactRequest, messages []llm.Message) bool {
++	for range 2 {
++		if len(messages) == 0 || messages[0].Role != "assistant" || len(messages[0].ToolCalls) == 0 {
++			return false
++		}
++		calls := messages[0].ToolCalls
++		messages = messages[1:]
++		ids := make(map[string]bool)
++		for _, call := range calls {
++			if len(messages) == 0 || messages[0].Role != "tool" || call.ID == "" || ids[call.ID] || messages[0].ToolCallID != call.ID {
++				return false
++			}
++			ids[call.ID] = true
++			text := messages[0].ExtractText()
++			messages = messages[1:]
++			if text == "" || text == tool.NotAvailableMsg || strings.HasPrefix(text, "Error") {
++				return false
++			}
++			switch call.Function.Name {
++			case "file_find", "file_read_diff":
++				continue
++			case "file_read", "code_search":
++				var args struct {
++					Side string `json:"side"`
++					Path string `json:"file_path"`
++				}
++				if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
++					return false
++				}
++				if (args.Side != "" && args.Side != "new") || strings.HasPrefix(text, "SIDE: old\n") {
++					continue
++				}
++				var path string
++				for row := range strings.SplitSeq(text, "\n") {
++					if strings.HasPrefix(row, "Warning:") {
++						break
++					}
++					if name, ok := strings.CutPrefix(row, "File: "); ok {
++						path = name
++						if call.Function.Name == "file_read" {
++							if args.Path == "" || !strings.HasPrefix(name, args.Path+" (Total lines: ") {
++								return false
++							}
++							path = args.Path
++						}
++						continue
++					}
++					prefix, line, found := strings.Cut(row, "|")
++					if n, err := strconv.Atoi(prefix); found && err == nil && n > 0 && path != "" {
++						// zg checks both the line and the index snapshot against the checkout.
++						req.Seen = append(req.Seen, [3]any{path, n, strings.TrimSuffix(line, "\r")})
++					}
++				}
++			default:
++				return false
++			}
++		}
++	}
++	return len(messages) == 0
++}
++
++func queryImpact(parent context.Context, executable, root string, req impactRequest) (string, bool) {
++	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
++	defer cancel()
++	data, err := json.Marshal(req)
++	if err != nil || len(data) > 16<<20 {
++		return "invalid_input", false
++	}
++	cmd := exec.CommandContext(ctx, executable, "--review-impact", "--root", root)
++	cmd.Stdin = bytes.NewReader(data)
++	cmd.WaitDelay = time.Second
++	var result struct {
++		Status        string   `json:"status"`
++		GraphEvidence bool     `json:"graph_evidence"`
++		Omitted       []string `json:"omitted_files"`
++	}
++	out, err := cmd.Output()
++	if ctx.Err() != nil || err != nil || json.Unmarshal(out, &result) != nil || result.Status == "" {
++		return "unavailable", false
++	}
++	return result.Status, result.Status == "locations_seen" && result.GraphEvidence && len(result.Omitted) == 0
++}
+diff --git a/internal/agent/impact_test.go b/internal/agent/impact_test.go
+new file mode 100644
+index 0000000..627cb6d
+--- /dev/null
++++ b/internal/agent/impact_test.go
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright 2026 alibaba/open-code-review Contributors
++
++package agent
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/alibaba/open-code-review/internal/llm"
++	"github.com/alibaba/open-code-review/internal/model"
++)
++
++func impactFixture(t *testing.T) (*Agent, []model.Diff, []llm.Message) {
++	t.Helper()
++	a := &Agent{args: Args{RepoDir: t.TempDir()}, diffs: []model.Diff{
++		{NewPath: "s.py", NewFileContent: "def f():\n    return 2\n", Diff: "@@ -2 +2 @@\n-    return 1\n+    return 2"},
++		{NewPath: "a.py", NewFileContent: "f()\n", Diff: "@@ -1 +1 @@\n-g()\n+f()"},
++	}}
++	for _, d := range a.diffs {
++		if err := os.WriteFile(filepath.Join(a.args.RepoDir, d.NewPath), []byte(d.NewFileContent), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	group := a.diffs[:1]
++	call := func(id, name, args string) llm.Message {
++		return llm.NewToolCallMessage("", []llm.ToolCall{{ID: id, Function: llm.FunctionCall{Name: name, Arguments: args}}}, llm.NativeTurn{}, "")
++	}
++	return a, group, []llm.Message{
++		llm.NewTextMessage("system", "review"), llm.NewTextMessage("user", buildConcatenatedDiffs(group)),
++		call("1", "code_search", `{"search_text":"f"}`),
++		llm.NewToolResultMessage("1", "File: a.py\nMatch lines: 1\n1|f()\n\n"),
++		call("2", "file_read", `{"file_path":"s.py"}`),
++		llm.NewToolResultMessage("2", "File: s.py (Total lines: 2)\nIS_TRUNCATED: false\nLINE_RANGE: 1-1\n1|def f():\n"),
++	}
++}
++
++func TestImpactRequest(t *testing.T) {
++	a, group, messages := impactFixture(t)
++	if a.impactCheck(group) != nil {
++		t.Fatal("policy must be disabled by default")
++	}
++	req, ok := a.impactRequest(group, messages)
++	if !ok || !reflect.DeepEqual(req.Files, []string{"s.py", "a.py"}) ||
++		!reflect.DeepEqual(req.Diffs, map[string]string{"s.py": group[0].Diff}) ||
++		!reflect.DeepEqual(req.Seen, [][3]any{{"a.py", 1, "f()"}, {"s.py", 1, "def f():"}}) {
++		t.Fatalf("unexpected request %+v", req)
++	}
++	messages[2].ToolCalls[0].Function.Arguments = `{"side":"old"}`
++	req, ok = a.impactRequest(group, messages)
++	if !ok || len(req.Seen) != 1 || req.Seen[0][0] != "s.py" {
++		t.Fatal("old version should not count")
++	}
++	a.diffs[1].NewFileContent = "g()\n"
++	if _, ok := a.impactRequest(group, messages); ok {
++		t.Fatal("wrong checkout was accepted")
++	}
++}
++
++func TestImpactRejectsIncompleteEvidence(t *testing.T) {
++	for name, change := range map[string]func([]llm.Message){
++		"missing diff": func(m []llm.Message) { m[1].Content = "summary" },
++		"compressed":   func(m []llm.Message) { m[2] = llm.NewTextMessage("user", "summary") },
++		"unpaired":     func(m []llm.Message) { m[3].ToolCallID = "other" },
++		"submitted":    func(m []llm.Message) { m[2].ToolCalls[0].Function.Name = "code_comment" },
++		"malformed":    func(m []llm.Message) { m[4].ToolCalls[0].Function.Arguments = "{" },
++		"error":        func(m []llm.Message) { m[5].Content = "Error executing tool" },
++		"path":         func(m []llm.Message) { m[5].Content = "File: other.py (Total lines: 1)\n1|f()" },
++	} {
++		t.Run(name, func(t *testing.T) {
++			a, group, messages := impactFixture(t)
++			change(messages)
++			if _, ok := a.impactRequest(group, messages); ok {
++				t.Fatal("unexpected acceptance")
++			}
++		})
++	}
++}
++
++func TestImpactStatus(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("shell fixture")
++	}
++	a, group, messages := impactFixture(t)
++	a.args.ZGReviewImpact = filepath.Join(t.TempDir(), "fake zg")
++	check := a.impactCheck(group)
++	if check(t.Context(), messages) {
++		t.Fatal("missing binary must preserve tools")
++	}
++	for _, test := range []struct {
++		reply string
++		close bool
++	}{
++		{`{"status":"locations_seen","graph_evidence":true,"omitted_files":[]}`, true},
++		{`{"status":"locations_seen","graph_evidence":true,"omitted_files":["a.py"]}`, false},
++		{`{"status":"locations_seen"}`, false},
++		{`{"status":"unverified_candidates","graph_evidence":true}`, false},
++		{`{"status":"needs_lookup","name_evidence":true}`, false},
++		{"bad JSON", false},
++	} {
++		script := "#!/bin/sh\n[ \"$1\" = --review-impact ] && [ \"$2\" = --root ] || exit 1\ncat >/dev/null\nprintf '%s' '" + test.reply + "'\n"
++		if err := os.WriteFile(a.args.ZGReviewImpact, []byte(script), 0700); err != nil {
++			t.Fatal(err)
++		}
++		if got := check(t.Context(), messages); got != test.close {
++			t.Fatalf("got %v for %s", got, test.reply)
++		}
++	}
++	ctx, cancel := context.WithCancel(t.Context())
++	cancel()
++	if s, ok := queryImpact(ctx, a.args.ZGReviewImpact, a.args.RepoDir, impactRequest{}); ok || s != "unavailable" {
++		t.Fatal(s)
++	}
++	if s, ok := queryImpact(t.Context(), a.args.ZGReviewImpact, a.args.RepoDir, impactRequest{Files: []string{strings.Repeat("a", 16<<20)}}); ok || s != "invalid_input" {
++		t.Fatal(s)
++	}
++}
