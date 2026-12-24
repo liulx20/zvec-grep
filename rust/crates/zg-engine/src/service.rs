@@ -102,6 +102,19 @@ impl EngineService {
         .await
     }
 
+    pub(crate) async fn review_impact(
+        &self,
+        options: crate::api::review_impact::ReviewImpactOptions,
+    ) -> Result<crate::api::review_impact::ReviewImpactResult, EngineError> {
+        self.ensure_open()?;
+        crate::pipelines::review_impact::check(
+            &self.indexing,
+            options,
+            self.read_session_cache().as_ref(),
+        )
+        .await
+    }
+
     pub(crate) async fn relationships(
         &self,
         direction: Direction,

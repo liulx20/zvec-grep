@@ -321,6 +321,7 @@ pub fn help_text(topic: Option<&str>) -> Result<String, HelpTopicError> {
         None => return Ok(main_help()),
         Some("search") => SEARCH_HELP,
         Some("callers" | "callees") => RELATIONSHIP_HELP,
+        Some("review-impact") => REVIEW_IMPACT_HELP,
         Some("index") => INDEX_HELP,
         Some("status") => STATUS_HELP,
         Some("config") => CONFIG_HELP,
@@ -359,6 +360,7 @@ fn main_help() -> String {
 const MAIN_HELP_BODY: &str = r#"Usage:
   zg <query> [options]
   zg --<management-command> [options]
+  zg --review-impact [--root <repo>] [--input <request.json>]
 
 Search:
   <query>        Search indexed context (no command prefix)
@@ -367,6 +369,7 @@ Search:
 Relationships:
   --callers      Show incoming call sites for a symbol
   --callees      Show outgoing call sites for a symbol
+  --review-impact Check evidence for changes across files
 
 Management:
   --index        Build, rebuild, or drop the workspace index
@@ -407,6 +410,19 @@ Run zg --help models or zg --help file-types for supported indexing capabilities
 Run zg --help environment for all variables, scopes, aliases, and precedence.
 Run zg --help search or zg --help <topic> for specific help.
 Use zg -h/--help for this page and zg -v/--version for the version."#;
+
+const REVIEW_IMPACT_HELP: &str = r#"Usage:
+  zg --review-impact [--root <repo>] [--input <request.json>]
+
+Options:
+  --root <repo>           Reviewed checkout (default: current directory)
+  --input <request.json>  Read one JSON request from a file (default: stdin)
+
+Check cross-file changes against the supplied review evidence. The request
+may contain at most 16 MiB. The result is one JSON object on stdout.
+Use a graph-enabled index. Supply files, unified diffs and optional seen lines.
+Example input for a change on the first line of service.py:
+  {"files":["service.py","app.py"],"diffs":{"service.py":"@@ -1 +1 @@\n-x = 0\n+x = 1"},"seen":[]}"#;
 
 const RELATIONSHIP_HELP: &str = r"Usage:
   zg --callers <symbol> [root] [options]
@@ -803,6 +819,7 @@ Other search input with -h or --help shows search help.
 
 Topics:
   search                             Indexed search and managed ripgrep
+  review-impact                      Cross-file review evidence
   index, status, config, auth         Workspace management
   server, install, uninstall          Server and agent integrations
   help, version                      Help and version output

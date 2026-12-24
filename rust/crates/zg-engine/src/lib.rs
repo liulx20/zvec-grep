@@ -127,6 +127,20 @@ impl ZvecGrep {
             .map_err(|error| error.report_here())
     }
 
+    /// Check changed cross-file calls against source already seen by a review client.
+    ///
+    /// # Errors
+    /// Returns an error on invalid input, source mismatch or an unavailable graph.
+    pub async fn review_impact(
+        &self,
+        options: api::review_impact::ReviewImpactOptions,
+    ) -> EngineResult<api::review_impact::ReviewImpactResult> {
+        self.service
+            .review_impact(options)
+            .await
+            .map_err(|error| error.report_here())
+    }
+
     /// Finds incoming calls for matching symbol definitions in an existing index.
     pub async fn callers(
         &self,

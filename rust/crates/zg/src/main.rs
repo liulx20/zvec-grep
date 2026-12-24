@@ -1,7 +1,7 @@
 use std::{
     error::Error,
-    io::{self, IsTerminal, Write},
-    path::Path,
+    io::{self, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc, OnceLock,
@@ -23,7 +23,10 @@ use zg_daemon::{DaemonStatus, ListenAddress, McpToolset as DaemonMcpToolset, Ser
 use zg_daemon_protocol::{DaemonCommand, DaemonReply};
 use zg_engine::{
     EngineError, ZvecGrep,
-    api::{context::ContextOptions, relationships::RelationshipOptions},
+    api::{
+        context::ContextOptions, relationships::RelationshipOptions,
+        review_impact::ReviewImpactOptions,
+    },
 };
 
 static DAEMON_LOGGING: AtomicBool = AtomicBool::new(false);
@@ -227,6 +230,9 @@ fn install_darwin_metal_residency_mitigation() -> io::Result<()> {
 
 async fn execute_plan(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
     match plan {
+        CliPlan::ReviewImpact { root, input } => {
+            execute_review_impact(root, input.as_deref()).await
+        }
         CliPlan::Files { request, null } => return Ok(execute_files(*request, null).await),
         CliPlan::Relationships {
             direction,
@@ -302,6 +308,39 @@ async fn execute_plan(plan: CliPlan) -> Result<ExitCode, Box<dyn Error>> {
         CliPlan::Help(_) | CliPlan::Version => Ok(()),
     }?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn read_impact_input(reader: impl Read) -> io::Result<Vec<u8>> {
+    const MAX_BYTES: usize = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    reader.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "review-impact request exceeds 16 MiB",
+        ));
+    }
+    Ok(bytes)
+}
+
+async fn execute_review_impact(root: PathBuf, input: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let request = {
+        let bytes = match input {
+            Some(path) => read_impact_input(std::fs::File::open(path)?)?,
+            None => read_impact_input(io::stdin().lock())?,
+        };
+        serde_json::from_slice(&bytes)?
+    };
+    let engine = ZvecGrep::new();
+    let result = engine
+        .review_impact(ReviewImpactOptions { root, request })
+        .await;
+    engine.close();
+    let result = result?;
+    let mut output = zg_cli::stdout();
+    serde_json::to_writer(&mut output, &result)?;
+    writeln!(output)?;
+    Ok(())
 }
 
 fn execute_config(args: zg_cli::ConfigArgs) -> Result<(), Box<dyn Error>> {
@@ -1619,6 +1658,21 @@ mod status_diagnostics_tests {
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn review_impact_caps_files_and_streams_before_json_parsing() {
+        let limited = io::repeat(b' ').take(16 * 1024 * 1024);
+        assert_eq!(
+            read_impact_input(limited).expect("at limit").len(),
+            16 * 1024 * 1024
+        );
+        assert_eq!(
+            read_impact_input(io::repeat(b' '))
+                .expect_err("oversized request")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 
     #[test]
     fn cancellation_is_recognized_in_direct_and_daemon_errors() {

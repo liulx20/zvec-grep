@@ -46,6 +46,7 @@ fn every_documented_help_topic_is_available() {
         "search",
         "callers",
         "callees",
+        "review-impact",
         "index",
         "status",
         "config",
@@ -63,6 +64,16 @@ fn every_documented_help_topic_is_available() {
         let output = stdout(&["--help", topic]);
         assert!(output.starts_with("Usage:\n"), "missing usage for {topic}");
     }
+}
+
+#[test]
+fn review_impact_help_does_not_read_the_request() {
+    let help = stdout(&["--help", "review-impact"]);
+    assert_eq!(help, stdout(&["--review-impact", "--help"]));
+    assert_eq!(help, stdout(&["--review-impact", "--root", ".", "-h"]));
+    assert!(help.contains("--input <request.json>"));
+    assert!(help.contains("stdin"));
+    assert!(help.contains("16 MiB"));
 }
 
 #[test]

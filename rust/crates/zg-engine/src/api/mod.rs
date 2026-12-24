@@ -7,3 +7,4 @@ pub mod index;
 pub mod info;
 pub mod paths;
 pub mod relationships;
+pub mod review_impact;

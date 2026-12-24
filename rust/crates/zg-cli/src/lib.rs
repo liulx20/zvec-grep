@@ -103,6 +103,8 @@ pub enum CommandLine {
     Callers(RelationshipArgs),
     /// Show persisted outgoing call sites for a symbol.
     Callees(RelationshipArgs),
+    /// Check which cross-file changes are covered by review evidence.
+    ReviewImpact(ReviewImpactArgs),
     /// Build, rebuild, or drop the workspace index.
     Index(IndexArgs),
     /// Show workspace and index status.
@@ -121,6 +123,14 @@ pub enum CommandLine {
     Help(HelpArgs),
     /// Print the installed version.
     Version,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewImpactArgs {
+    #[arg(long, value_name = "REPO")]
+    pub root: Option<PathBuf>,
+    #[arg(long, value_name = "REQUEST.json")]
+    pub input: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -704,6 +714,10 @@ pub struct ServerStatusArgs {
 
 #[derive(Debug)]
 pub enum CliPlan {
+    ReviewImpact {
+        root: PathBuf,
+        input: Option<PathBuf>,
+    },
     Files {
         request: Box<FilesOptions>,
         null: bool,
@@ -940,6 +954,10 @@ impl Cli {
         match command {
             CommandLine::Callers(args) => relationship_plan(args, &current_dir, Direction::In),
             CommandLine::Callees(args) => relationship_plan(args, &current_dir, Direction::Out),
+            CommandLine::ReviewImpact(args) => Ok(CliPlan::ReviewImpact {
+                root: resolve_from(&current_dir, args.root.as_deref()),
+                input: args.input.map(|path| current_dir.join(path)),
+            }),
             CommandLine::Query(args) => query_plan(args, current_dir),
             CommandLine::Index(args) => index_plan(args, &current_dir),
             CommandLine::Status(args) => Ok(CliPlan::Status {
@@ -982,6 +1000,7 @@ fn action_for_flag(value: &OsStr) -> Option<&'static str> {
         "--index" => Some("index"),
         "--callers" => Some("callers"),
         "--callees" => Some("callees"),
+        "--review-impact" => Some("review-impact"),
         "--status" => Some("status"),
         "--install" => Some("install"),
         "--uninstall" => Some("uninstall"),
@@ -1070,6 +1089,8 @@ fn management_option_with_value(text: &str) -> bool {
         text,
         "--embedding"
             | "--endpoint"
+            | "--root"
+            | "--input"
             | "--embedding-concurrency"
             | "--listen"
             | "--token-file"
@@ -1844,6 +1865,33 @@ mod tests {
             .expect("parse")
             .into_plan(std::env::temp_dir())
             .expect("plan")
+    }
+
+    #[test]
+    fn review_impact_defaults_to_current_directory_and_stdin() {
+        let CliPlan::ReviewImpact { root, input } = plan(&["zg", "--review-impact"]) else {
+            panic!("review impact plan");
+        };
+        assert_eq!(root, std::env::temp_dir());
+        assert_eq!(input, None);
+        let CliPlan::ReviewImpact { root, input } = plan(&[
+            "zg",
+            "--review-impact",
+            "--root",
+            "repo",
+            "--input",
+            "request.json",
+        ]) else {
+            panic!("review impact plan");
+        };
+        assert_eq!(root, std::env::temp_dir().join("repo"));
+        assert_eq!(input, Some(std::env::temp_dir().join("request.json")));
+        assert!(Cli::try_parse_from(["zg", "--review-impact", "--input"]).is_err());
+        assert!(Cli::try_parse_from(["zg", "--review-impact", "--index"]).is_err());
+        let CliPlan::Query { request, .. } = plan(&["zg", "review-impact"]) else {
+            panic!("literal query");
+        };
+        assert_eq!(request.queries, ["review-impact"]);
     }
 
     #[test]

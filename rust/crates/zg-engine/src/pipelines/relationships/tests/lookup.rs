@@ -458,3 +458,39 @@ fn definition_rejects_incomplete_or_invalid_queries() {
         );
     }
 }
+
+#[tokio::test]
+async fn review_impact_keeps_only_resolved_cross_file_calls_with_current_snapshots() {
+    use service::{ReviewFile, review_graph};
+    let fixture = Fixture::new();
+    let indexing = WorkspaceIndexService::new();
+    let files = |target: &[u8]| {
+        vec![
+            ReviewFile {
+                path: "a.rs".into(),
+                content_hash: crate::utils::sha256_hex(b"a.rs"),
+                lines: vec![1, 99, 101, 101, 102],
+            },
+            ReviewFile {
+                path: "z.rs".into(),
+                content_hash: crate::utils::sha256_hex(target),
+                lines: vec![],
+            },
+        ]
+    };
+    let result = review_graph(&indexing, &fixture.root, files(b"z.rs"), None)
+        .await
+        .expect("read graph");
+    assert!(result.omitted.is_empty());
+    assert_eq!(result.calls.len(), 1);
+    let site = &result.calls[0];
+    assert_eq!((site.line, site.column), (101, Some(9)));
+    assert_eq!(site.target.file_path, PathBuf::from("z.rs"));
+    assert_eq!(site.target.start_line, 3);
+
+    let stale = review_graph(&indexing, &fixture.root, files(b"changed"), None)
+        .await
+        .expect("check stale target");
+    assert_eq!(stale.omitted, [PathBuf::from("z.rs")]);
+    assert!(stale.calls.is_empty());
+}
